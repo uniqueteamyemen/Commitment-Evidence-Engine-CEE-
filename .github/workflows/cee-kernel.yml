@@ -1,0 +1,45 @@
+name: CEE Kernel Verification
+
+on:
+  pull_request:
+    paths:
+      - "artifacts/cee-kernel-source.tar.xz"
+      - ".github/workflows/cee-kernel.yml"
+      - "README.md"
+      - "docs/**"
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  prototype-tests:
+    name: Kernel archive, compile, and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify source archive SHA-256
+        run: |
+          echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
+
+      - name: Extract source package
+        run: |
+          mkdir -p .cee-source
+          tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
+
+      - name: Compile source and tests
+        run: python -m compileall -q .cee-source/src .cee-source/tests
+
+      - name: Run unit tests
+        run: PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
+
+      - name: Run deterministic example
+        run: PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
