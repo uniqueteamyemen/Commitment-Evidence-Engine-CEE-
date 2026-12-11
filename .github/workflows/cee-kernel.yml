@@ -72,11 +72,20 @@ jobs:
 
           cat deterministic-example.log
 
-          primary_status="$(sed -n 's/^primary_status: *//p' deterministic-example.log | tail -n 1)"
-          verdict_hash="$(sed -n 's/^verdict_hash: *//p' deterministic-example.log | tail -n 1)"
+          if [ "$example_exit_code" -eq 0 ]; then
+            python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
 
-          echo "primary_status=${primary_status:-not available}" >> "$GITHUB_OUTPUT"
-          echo "verdict_hash=${verdict_hash:-not available}" >> "$GITHUB_OUTPUT"
+          result = json.loads(Path("deterministic-example.log").read_text(encoding="utf-8"))
+          print(f"primary_status={result.get('primary_status') or 'not available'}")
+          print(f"verdict_hash={result.get('verdict_hash') or 'not available'}")
+          PY
+          else
+            echo "primary_status=not available" >> "$GITHUB_OUTPUT"
+            echo "verdict_hash=not available" >> "$GITHUB_OUTPUT"
+          fi
+
           exit "$example_exit_code"
 
       - name: Publish GitHub Actions summary
