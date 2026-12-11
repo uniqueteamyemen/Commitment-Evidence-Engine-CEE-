@@ -31,12 +31,13 @@ jobs:
 
       - name: Verify source archive SHA-256
         id: verify_archive
+        run: |
+          echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
+
       - name: Verify multi-profile overlay SHA-256
         id: verify_overlay
         run: |
           echo "4c0e642bba27189711d86b8cae272d9bf42a022b2f96b67c29165ca5b9df3b79  artifacts/cee-multiprofile-overlay.tar.xz" | sha256sum --check
-        run: |
-          echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
 
       - name: Extract source package
         id: extract_source
