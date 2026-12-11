@@ -30,7 +30,7 @@ The implementation is checked in as ordinary Python files and is directly inspec
 - [tests/](tests/) — the executable regression suite.
 - [examples/](examples/) — commitment and research example runs.
 
-The two preserved source archives remain in artifacts/ as integrity-checked snapshots. They are not the only carrier of the source. CI compares src/, tests/, and examples/ against those snapshots byte-for-byte before running the tests from the visible files.
+The two preserved source archives remain in artifacts/ as integrity-checked v0.1 snapshots, not as the whitelist of all future source files. CI verifies that every source, test, and example file contained in those snapshots remains present and byte-for-byte unchanged, while allowing new platform modules and tests to be added. Tests run against the visible files.
 
 ## Core records
 
