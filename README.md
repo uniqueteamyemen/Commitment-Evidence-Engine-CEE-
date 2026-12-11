@@ -1,60 +1,70 @@
-# Commitment Evidence Engine
+# Commitment Evidence Engine (CEE)
 
-**Status:** v0.1 specification plus executable kernel prototype — pending domain sign-off
-**Working name:** Commitment Evidence Engine (CEE)
+**Version:** v0.1 foundation and deterministic kernel prototype  
+**Status:** prototype; domain and production sign-off remain open.
 
-CEE is a deterministic assurance kernel that evaluates a frozen commitment against admitted, time-bounded evidence. It preserves the distinction between the commitment, raw evidence, normalized events, and the resulting assessment.
+CEE is an evidence-first, deterministic engine for assessing whether a frozen commitment is supported by admitted evidence at an explicit point in time.
 
-> Freeze the commitment. Preserve the evidence. Normalize events explicitly. Judge deterministically. Make uncertainty visible.
+> Freeze the commitment. Preserve raw evidence. Normalize signals separately. Judge deterministically. Make uncertainty visible.
 
-## Current scope
+## Domain separation
 
-This repository contains the v0.1 contract set and a dependency-free Python kernel prototype. The prototype implements strict domain records, one precisely defined `quantity_threshold` criterion, canonical hashing, and a pure deterministic `judge()` function. It is not a production release: the product contract, truth table, and unimplemented acceptance checks still require domain review. Other criterion families remain disabled until separately specified and versioned. Document ingestion, general-purpose commitment extraction, external evidence discovery, a user interface, database deployment, and multi-agent orchestration are out of scope for this phase.
+- **C0 — Frozen Commitment:** an approved, immutable, versioned commitment.
+- **E[] — Evidence Registry:** source artifacts, hashes, provenance, source locators, and separate timestamps.
+- **S[] — Normalized Signals:** typed, reviewed events explicitly linked to evidence and one C0 version.
+- **V — Deterministic Assessment:** reproducible output for a specific C0, visible evidence/signals, coverage contract, `as_of`, and ruleset version.
 
-## Core records
-
-- **C0 — Frozen Commitment:** the approved, immutable version of what is required.
-- **E[] — Evidence Registry:** immutable source artifacts and their provenance.
-- **S[] — Normalized Signals:** append-only, reviewed event records derived from evidence.
-- **V — Deterministic Assessment:** a reproducible result for one C0 version and one explicit `as_of` cutoff.
+The assessment retains four independent dimensions: `commitment_state`, `execution_state`, `blocker_attribution`, and `timing_state`. Evidence coverage is a separate admissibility gate, not a fifth truth dimension.
 
 ## Non-negotiable invariants
 
-1. `judge()` has no model, network, system-clock, filesystem, or mutation access.
-2. The model may propose a `CommitmentDraft`; a human must approve it before it becomes C0.
-3. No missing event is interpreted as non-execution without an explicitly approved Evidence Coverage Contract.
-4. A blocker is not accepted without evidence of occurrence, criterion relevance, and a supported causal link.
-5. An amendment creates a new C0 version; the prior version is never overwritten.
-6. Every accepted and rejected item, including `INSUFFICIENT`, is auditable and reproducible.
-7. A hash chain detects some forms of alteration but is not, by itself, proof against an administrator who can rewrite the whole store.
-8. Obama-juncture data is regression material only, not proof of commercial generalization.
+1. The judge has no model, network, system clock, filesystem, or mutation access.
+2. A model may propose a CommitmentDraft only; a human reviewer approves C0.
+3. Missing evidence is not proof of non-execution.
+4. A blocker requires evidenced occurrence, criterion/scope relevance, temporal overlap, and reviewed causal linkage.
+5. Partial execution and a blocker may coexist.
+6. Completion before due remains FULFILLED.
+7. Unknown or pending signals remain visible; they are never silently discarded.
+8. The engine does not infer abandonment, fraud, dishonesty, negligence, motive, or culpability.
+9. SHA-256 provides content identity, not proof of source truth or trusted capture time.
+10. Obama-juncture remains a separate, closed case study. Its material is regression-only, never commercial validation or a runtime dependency.
+
+## v0.1 executable scope
+
+The kernel implements one closed criterion: positive-integer `quantity_threshold` with an exact unit code, scope ID, bounded interval, and explicit comparator. No free-text criterion is executable; no implicit unit conversion or binary float is allowed.
+
+## Source package
+
+The exact source tree, examples, and automated tests are stored in [the v0.1 kernel source archive](artifacts/cee-kernel-source.tar.xz). The archive SHA-256 is:
+
+```text
+3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0
+```
+
+Extract and test without overwriting repository-level documentation:
+
+```bash
+mkdir -p .cee-source
+tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
+PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
+PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
+```
+
+The local prototype verification recorded 49 passing unit tests and a synthetic 5,000/5,000 FULFILLED scenario. Those are local prototype results; they are not a GitHub Actions run or production certification.
 
 ## Reading order
 
-1. [`docs/PRODUCT_CONTRACT_v0.1.md`](docs/PRODUCT_CONTRACT_v0.1.md)
-2. [`docs/DOMAIN_MODEL_v0.1.md`](docs/DOMAIN_MODEL_v0.1.md)
-3. [`docs/JUDGMENT_TRUTH_TABLE_v0.1.md``](docs/JUDGEMENT_TRUTH_TABLE_v0.1.md)
-4. [`docs/ACCEPTANCE_MATRIX_v0.1.md``](docs/ACCEPTANCE_MATRIX_v0.1.md)
-5. [`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)
-6. [`docs/IMPLEMENTATION_STATUS_v0.1.md`](docs/IMPLEMENTATION_STATUS_v0.1.md)
+1. [Product Contract](docs/PRODUCT_CONTRACT_v0.1.md)
+2. [Domain Model](docs/DOMAIN_MODEL_v0.1.md)
+3. [Judgment Truth Table](docs/JUDGMENT_TRUTH_TABLE_v0.1.md)
+4. [Acceptance Matrix](docs/ACCEPTANCE_MATRIX_v0.1.md)
+5. [Architecture Decision Log](docs/DECISION_LOG.md)
+6. [Implementation Status](docs/IMPLEMENTATION_STATUS_v0.1.md)
 
-## Run the kernel
+## Release boundary
 
-Run a synthetic end-to-end assessment:
+This repository is a deterministic kernel prototype, not a production assurance product. A stronger independently verifiable evidence-coverage contract, persistent append-only ledger and replay bundle, trusted time anchoring, privileged-writer threat review, and independently reviewed de-identified commercial validation remain release blockers. No UI, database, ingestion platform, extraction model, or multi-agent runtime is included in v0.1.
 
-```bash
-PYTHONPATH=src python examples/minimal_assessment.py
-```
+## License
 
-Run the automated tests:
-
-```bash
-PYTHONPATH=src:tests python -m unittest discover -s tests -v
-```
-
-The current prototype contains 49 automated unit tests. The separate acceptance matrix defines 35 broader release checks; not all of these checks are implemented yet, notably the privileged-writer threat-model and the real Obama-juncture fixture boundary checks.
-
-## Release gate
-
-The prototype is not ready for production or merge approval until the v0.1 contract and truth table are reviewed for domain correctness, unresolved acceptance checks are mapped to tests, and the historical regression fixture boundary is enforced. The first commercial validation dataset must be synthetic or de-identified and independently reviewed. Obama historic fixtures remain regression-only.
-
+All rights reserved. No open-source license has been granted.
