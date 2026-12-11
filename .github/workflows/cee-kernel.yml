@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   prototype-tests:
-    name: Kernel archive, compile, and unit tests
+    name: Kernel archive, compile, and multi-profile tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -31,7 +31,7 @@ jobs:
       - name: Verify source archive SHA-256
         id: verify_archive
         run: |
-          echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
+          echo "1d85e357b9fc1bf2c09eea3c36a2ca51b68f7e7e2d5bcb65c44338f51ffc78e7  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
 
       - name: Extract source package
         id: extract_source
@@ -61,29 +61,63 @@ jobs:
           echo "test_result=${test_result:-not available}" >> "$GITHUB_OUTPUT"
           exit "$test_exit_code"
 
-      - name: Run deterministic example
-        id: example
+      - name: Run commitment profile example
+        id: commitment_example
         shell: bash
         run: |
           set +e
-          PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py > deterministic-example.log 2>&1
+          PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py > commitment-example.json 2>&1
           example_exit_code=$?
           set -e
 
-          cat deterministic-example.log
+          cat commitment-example.json
 
           if [ "$example_exit_code" -eq 0 ]; then
             python - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           from pathlib import Path
 
-          result = json.loads(Path("deterministic-example.log").read_text(encoding="utf-8"))
+          result = json.loads(Path("commitment-example.json").read_text(encoding="utf-8"))
           print(f"primary_status={result.get('primary_status') or 'not available'}")
           print(f"verdict_hash={result.get('verdict_hash') or 'not available'}")
           PY
           else
             echo "primary_status=not available" >> "$GITHUB_OUTPUT"
             echo "verdict_hash=not available" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit "$example_exit_code"
+
+      - name: Run research profile example
+        id: research_example
+        shell: bash
+        run: |
+          set +e
+          PYTHONPATH=.cee-source/src python .cee-source/examples/research_source_review.py > research-example.json 2>&1
+          example_exit_code=$?
+          set -e
+
+          cat research-example.json
+
+          if [ "$example_exit_code" -eq 0 ]; then
+            python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+
+          result = json.loads(Path("research-example.json").read_text(encoding="utf-8"))
+          payload = result.get("result_payload", {})
+          print(f"run_status={result.get('run_status') or 'not available'}")
+          print(f"match_status={payload.get('match_status') or 'not available'}")
+          print(f"source_outcome={payload.get('source_outcome') or 'not available'}")
+          print(f"lexical_coverage={payload.get('lexical_coverage_percent') or 'not available'}")
+          print(f"output_sha256={result.get('output_sha256') or 'not available'}")
+          PY
+          else
+            echo "run_status=not available" >> "$GITHUB_OUTPUT"
+            echo "match_status=not available" >> "$GITHUB_OUTPUT"
+            echo "source_outcome=not available" >> "$GITHUB_OUTPUT"
+            echo "lexical_coverage=not available" >> "$GITHUB_OUTPUT"
+            echo "output_sha256=not available" >> "$GITHUB_OUTPUT"
           fi
 
           exit "$example_exit_code"
@@ -100,13 +134,19 @@ jobs:
           TESTS_RESULT: ${{ steps.unit_tests.outcome }}
           TEST_COUNT: ${{ steps.unit_tests.outputs.test_count || 'not available' }}
           TEST_RUNNER_RESULT: ${{ steps.unit_tests.outputs.test_result || 'not available' }}
-          EXAMPLE_RESULT: ${{ steps.example.outcome }}
-          EXAMPLE_PRIMARY_STATUS: ${{ steps.example.outputs.primary_status || 'not available' }}
-          EXAMPLE_VERDICT_HASH: ${{ steps.example.outputs.verdict_hash || 'not available' }}
+          COMMITMENT_RESULT: ${{ steps.commitment_example.outcome }}
+          COMMITMENT_STATUS: ${{ steps.commitment_example.outputs.primary_status || 'not available' }}
+          COMMITMENT_HASH: ${{ steps.commitment_example.outputs.verdict_hash || 'not available' }}
+          RESEARCH_RESULT: ${{ steps.research_example.outcome }}
+          RESEARCH_RUN_STATUS: ${{ steps.research_example.outputs.run_status || 'not available' }}
+          RESEARCH_MATCH_STATUS: ${{ steps.research_example.outputs.match_status || 'not available' }}
+          RESEARCH_SOURCE_OUTCOME: ${{ steps.research_example.outputs.source_outcome || 'not available' }}
+          RESEARCH_LEXICAL_COVERAGE: ${{ steps.research_example.outputs.lexical_coverage || 'not available' }}
+          RESEARCH_OUTPUT_HASH: ${{ steps.research_example.outputs.output_sha256 || 'not available' }}
         shell: bash
         run: |
           {
-            echo "# CEE Kernel Verification"
+            echo "# CEE Multi-Profile Verification"
             echo
             echo "| Field | Value |"
             echo "|---|---|"
@@ -126,17 +166,26 @@ jobs:
             echo "| Source extraction | \`${EXTRACT_RESULT:-not run}\` |"
             echo "| Compilation | \`${COMPILE_RESULT:-not run}\` |"
             echo "| Unit tests | \`${TESTS_RESULT:-not run}\` |"
-            echo "| Deterministic example | \`${EXAMPLE_RESULT:-not run}\` |"
+            echo "| Commitment profile example | \`${COMMITMENT_RESULT:-not run}\` |"
+            echo "| Research profile example | \`${RESEARCH_RESULT:-not run}\` |"
             echo
             echo "## Test results"
             echo
             echo "- **Tests executed:** \`${TEST_COUNT}\`"
             echo "- **Test runner result:** \`${TEST_RUNNER_RESULT}\`"
             echo
-            echo "## Deterministic example"
+            echo "## Commitment profile"
             echo
-            echo "- **Primary status:** \`${EXAMPLE_PRIMARY_STATUS}\`"
-            echo "- **Verdict SHA-256:** \`${EXAMPLE_VERDICT_HASH}\`"
+            echo "- **Primary status:** \`${COMMITMENT_STATUS}\`"
+            echo "- **Verdict SHA-256:** \`${COMMITMENT_HASH}\`"
+            echo
+            echo "## Research claim-to-source profile"
+            echo
+            echo "- **Run status:** \`${RESEARCH_RUN_STATUS}\`"
+            echo "- **Source outcome:** \`${RESEARCH_SOURCE_OUTCOME}\`"
+            echo "- **Match status:** \`${RESEARCH_MATCH_STATUS}\`"
+            echo "- **Lexical coverage (diagnostic only; not confidence or entailment):** \`${RESEARCH_LEXICAL_COVERAGE}\`"
+            echo "- **Assessment SHA-256:** \`${RESEARCH_OUTPUT_HASH}\`"
             echo
             echo "---"
             echo "Generated automatically for every workflow run, including runs where an earlier stage fails."

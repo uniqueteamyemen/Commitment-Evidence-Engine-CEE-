@@ -1,70 +1,74 @@
-# Commitment Evidence Engine (CEE)
+# Commitment Evidence Engine
 
-**Version:** v0.1 foundation and deterministic kernel prototype  
-**Status:** prototype; domain and production sign-off remain open.
+**Status:** v0.1 commitment kernel plus experimental multi-profile platform foundation  
+**Working name:** Commitment Evidence Engine (CEE)
 
-CEE is an evidence-first, deterministic engine for assessing whether a frozen commitment is supported by admitted evidence at an explicit point in time.
+CEE is a deterministic assurance kernel that evaluates a frozen commitment against admitted, time-bounded evidence. It preserves the distinction between the commitment, raw evidence, normalized events, and the resulting assessment.
 
-> Freeze the commitment. Preserve raw evidence. Normalize signals separately. Judge deterministically. Make uncertainty visible.
+> Freeze the commitment. Preserve the evidence. Normalize events explicitly. Judge deterministically. Make uncertainty visible.
 
-## Domain separation
+## Current scope
 
-- **C0 — Frozen Commitment:** an approved, immutable, versioned commitment.
-- **E[] — Evidence Registry:** source artifacts, hashes, provenance, source locators, and separate timestamps.
-- **S[] — Normalized Signals:** typed, reviewed events explicitly linked to evidence and one C0 version.
-- **V — Deterministic Assessment:** reproducible output for a specific C0, visible evidence/signals, coverage contract, `as_of`, and ruleset version.
+This repository contains the v0.1 commitment contract and a dependency-free Python kernel, plus the first shared contracts for a multi-profile platform. A project chooses a versioned domain profile; profiles share provenance, source-state, canonical hashing, result envelopes, and reporting while retaining separate decision semantics. The commitment profile remains unchanged. The experimental research profile currently performs lexical and numeric-anchor comparison only. This is not a production release: profile-specific domain review, ingestion, source verification, and broader acceptance checks remain open.
 
-The assessment retains four independent dimensions: `commitment_state`, `execution_state`, `blocker_attribution`, and `timing_state`. Evidence coverage is a separate admissibility gate, not a fifth truth dimension.
+## Core records
+
+- **C0 — Frozen Commitment:** the approved, immutable version of what is required.
+- **E[] — Evidence Registry:** immutable source artifacts and their provenance.
+- **S[] — Normalized Signals:** append-only, reviewed event records derived from evidence.
+- **V — Deterministic Assessment:** a reproducible result for one C0 version and one explicit `as_of` cutoff.
+
+## Multi-profile structure
+
+- `commitment.quantity_threshold`: implemented commitment evaluator.
+- `research.claim_source_review`: experimental research claim-to-source matcher.
+- `historical.juncture_attention`: reference-only profile metadata for the frozen Obama-juncture case study; not executable product code.
+
+All executable profiles emit a common hash-sealed assessment envelope; reference-only profiles remain non-executable. Profile-specific result vocabularies are not collapsed into one generic verdict. See [`docs/PLATFORM_ARCHITECTURE_v0.1.md`](docs/PLATFORM_ARCHITECTURE_v0.1.md) and [`docs/RESEARCH_PROFILE_v0.1.md`](docs/RESEARCH_PROFILE_v0.1.md).
 
 ## Non-negotiable invariants
 
-1. The judge has no model, network, system clock, filesystem, or mutation access.
-2. A model may propose a CommitmentDraft only; a human reviewer approves C0.
-3. Missing evidence is not proof of non-execution.
-4. A blocker requires evidenced occurrence, criterion/scope relevance, temporal overlap, and reviewed causal linkage.
-5. Partial execution and a blocker may coexist.
-6. Completion before due remains FULFILLED.
-7. Unknown or pending signals remain visible; they are never silently discarded.
-8. The engine does not infer abandonment, fraud, dishonesty, negligence, motive, or culpability.
-9. SHA-256 provides content identity, not proof of source truth or trusted capture time.
-10. Obama-juncture remains a separate, closed case study. Its material is regression-only, never commercial validation or a runtime dependency.
-
-## v0.1 executable scope
-
-The kernel implements one closed criterion: positive-integer `quantity_threshold` with an exact unit code, scope ID, bounded interval, and explicit comparator. No free-text criterion is executable; no implicit unit conversion or binary float is allowed.
-
-## Source package
-
-The exact source tree, examples, and automated tests are stored in [the v0.1 kernel source archive](artifacts/cee-kernel-source.tar.xz). The archive SHA-256 is:
-
-```text
-3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0
-```
-
-Extract and test without overwriting repository-level documentation:
-
-```bash
-mkdir -p .cee-source
-tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
-PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
-PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
-```
-
-The local prototype verification recorded 49 passing unit tests and a synthetic 5,000/5,000 FULFILLED scenario. Those are local prototype results; they are not a GitHub Actions run or production certification.
+1. `judge()` has no model, network, system-clock, filesystem, or mutation access.
+2. The model may propose a `CommitmentDraft`; a human must approve it before it becomes C0.
+3. No missing event is interpreted as non-execution without an explicitly approved Evidence Coverage Contract.
+4. A blocker is not accepted without evidence of occurrence, criterion relevance, and a supported causal link.
+5. An amendment creates a new C0 version; the prior version is never overwritten.
+6. Every accepted and rejected item, including `INSUFFICIENT`, is auditable and reproducible.
+7. A hash chain detects some forms of alteration but is not, by itself, proof against an administrator who can rewrite the whole store.
+8. Obama-juncture remains a separate frozen case study; its results are not proof of commercial generalization.
 
 ## Reading order
 
-1. [Product Contract](docs/PRODUCT_CONTRACT_v0.1.md)
-2. [Domain Model](docs/DOMAIN_MODEL_v0.1.md)
-3. [Judgment Truth Table](docs/JUDGMENT_TRUTH_TABLE_v0.1.md)
-4. [Acceptance Matrix](docs/ACCEPTANCE_MATRIX_v0.1.md)
-5. [Architecture Decision Log](docs/DECISION_LOG.md)
-6. [Implementation Status](docs/IMPLEMENTATION_STATUS_v0.1.md)
+1. [`docs/PRODUCT_CONTRACT_v0.1.md`](docs/PRODUCT_CONTRACT_v0.1.md)
+2. [`docs/DOMAIN_MODEL_v0.1.md`](docs/DOMAIN_MODEL_v0.1.md)
+3. [`docs/JUDGMENT_TRUTH_TABLE_v0.1.md`](docs/JUDGMENT_TRUTH_TABLE_v0.1.md)
+4. [`docs/ACCEPTANCE_MATRIX_v0.1.md`](docs/ACCEPTANCE_MATRIX_v0.1.md)
+5. [`docs/DECISION_LOG.md`](docs/DECISION_LOG.md)
+6. [`docs/IMPLEMENTATION_STATUS_v0.1.md`](docs/IMPLEMENTATION_STATUS_v0.1.md)
+7. [`docs/PLATFORM_ARCHITECTURE_v0.1.md`](docs/PLATFORM_ARCHITECTURE_v0.1.md)
+8. [`docs/RESEARCH_PROFILE_v0.1.md`](docs/RESEARCH_PROFILE_v0.1.md)
 
-## Release boundary
+## Run the kernel
 
-This repository is a deterministic kernel prototype, not a production assurance product. A stronger independently verifiable evidence-coverage contract, persistent append-only ledger and replay bundle, trusted time anchoring, privileged-writer threat review, and independently reviewed de-identified commercial validation remain release blockers. No UI, database, ingestion platform, extraction model, or multi-agent runtime is included in v0.1.
+Run synthetic end-to-end assessments:
 
-## License
+```bash
+PYTHONPATH=src python examples/minimal_assessment.py
+PYTHONPATH=src python examples/research_source_review.py
+```
 
-All rights reserved. No open-source license has been granted.
+Run automated tests:
+
+```bash
+PYTHONPATH=src:tests python -m unittest discover -s tests -v
+```
+
+The current source bundle contains 78 automated unit tests. The separate commitment acceptance matrix defines 35 broader release checks; not all are implemented yet, notably the privileged-writer threat-model and production coverage assurance. The experimental research matcher has its own focused contract tests and does not claim thesis validation.
+
+## Percentage semantics
+
+A lexical coverage percentage is not a confidence probability or a truth score. Obama-juncture reported one record at 0.692 (69.2%) lexical overlap; its v2 detector metrics were separate. The research profile records lexical coverage as an integer permille value, preserves missing terms/numeric anchors, and explicitly leaves semantic entailment unresolved.
+
+## Release gate
+
+The prototype and experimental research profile are not ready for production or commercial use. Source ingestion, citation metadata checks, document parsing, dataset integrity, reproducible statistical reruns, method review, API/UI, tenant isolation, durable ledger, and independent adjudication remain future work. The v0.1 commitment truth table and each future domain profile require separate review. Obama-juncture remains frozen; only explicitly reviewed generic patterns may be reused.
