@@ -132,7 +132,7 @@ The current prototype uses SHA-256 digests for artifact/result integrity and rep
 
 ### Future direction
 
-A future protected-evidence capability may build on the origin-controlled, request-registered encrypted-package concept previously explored in PayLock: an evidence package is sealed to an explicitly registered origin/authorized party and can be opened only through the defined authorization path.
+A future protected-evidence capability may build on the origin-controlled, request-registered encrypted-package concept previously explored in PayLock: an evidence package is bound to the original party registered in the request, and opening it must verify that registered origin identity rather than merely accepting a link or document identifier.
 
 This is a roadmap item, not part of the current CEE implementation. It must remain separate from PayLock's runtime and repository until a dedicated design and threat review approves any integration. Before implementation, define at minimum key custody, identity binding, delegation, revocation, recovery, audit logging, metadata leakage, retention, and failure handling. Do not claim that cryptography alone makes a source authentic or its content true.
 

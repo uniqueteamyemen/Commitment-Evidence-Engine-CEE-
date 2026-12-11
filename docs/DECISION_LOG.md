@@ -43,7 +43,7 @@ ADR-014 — Supplier ratios only; no warehouse product.
 Warehouse management, inventory control, stocktaking, and manufacturing execution are excluded. The retained scope is arithmetic for contracted, delivered, and accepted supplier quantities. Delivery and acceptance ratios are distinct; neither is a general supplier trust score. This does not alter the v0.1 commitment truth table.
 
 ADR-015 — Advanced cryptographic evidence packages deferred.
-Current SHA-256 use is for integrity/reproducibility, not encryption or proof of authorship/truth. An origin-controlled, request-registered encrypted evidence package inspired by prior separate PayLock work is a future roadmap item only. PayLock remains a separate codebase and runtime; no code dependency is introduced by this decision.
+Current SHA-256 use is for integrity/reproducibility, not encryption or proof of authorship/truth. A future encrypted evidence package inspired by prior separate PayLock work must be bound to the original party registered in the request; opening must verify that origin identity. This is a roadmap item only. PayLock remains a separate codebase and runtime; no code dependency is introduced by this decision.
 
 ADR-016 — Domain opportunities require authoritative sources and human boundaries.
 Credential verification, legal archive lookup, and healthcare/insurance claim consistency remain future candidates until an authoritative access route, privacy requirements, and domain-specific acceptance tests exist. CEE does not autonomously issue legal, medical, or audit conclusions.

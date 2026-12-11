@@ -13,7 +13,7 @@ The platform MUST NOT force every domain into one universal verdict vocabulary. 
 
 ## 2. Shared platform layer
 
-The shared layer owns:
+The target shared layer is responsible for: These are architecture responsibilities, not a claim that every item is present in the current prototype; see IMPLEMENTATION_STATUS_v0.1.md for the implementation boundary.
 
 1. **Source observations:** whether a source was checked, valid, empty, unavailable, fetch-failed, extraction-failed, or partially acquired. These states are not interchangeable.
 2. **Evidence identity:** stable evidence IDs, artifact SHA-256, media type, locator, provenance, and separate occurrence/publication/capture/record/review times. Where a case has multiple participants, provenance must identify the submitting party and its role/capacity without confusing submitter identity with source authority.
@@ -38,7 +38,7 @@ The shared layer does not decide what fulfilled, supported, accounting_exception
 | healthcare.claim_consistency | Reconcile clinical request, service, and insurance claim records | Future candidate; requires privacy and qualified clinical controls |
 | historical.juncture_attention | Historical juncture and institutional attention signal methods from the frozen Obama-juncture case study | Reference only; not executable product code |
 
-A new domain is added as a profile or workflow inside this repository/package, not as a new product fork. The platform registry records profile identity and lifecycle, so a planned, experimental, or reference-only profile cannot silently masquerade as production-ready.
+A new domain is added as a profile or workflow inside this repository/package, not as a new product fork. The current runtime registry supports the implemented, experimental, and reference-only states described in the implementation status. Rows marked planned or future candidate in this architecture document are roadmap entries only; they are not yet runtime profile registrations and cannot be invoked as executable profiles.
 
 ## 4. First commercial validation target: accounting professionals
 
@@ -89,7 +89,7 @@ This construction measurement belongs to the planned project evidence workflow, 
 
 The current prototype's SHA-256 values support integrity comparison and reproducible hashing. They do not encrypt data, conceal contents, authenticate an originator by themselves, or prove that document contents are true.
 
-An origin-controlled encrypted evidence package—based on the concept previously explored separately in PayLock—is recorded as a future roadmap capability only. CEE will not import PayLock runtime code or make it a dependency in this foundation change. Any future integration requires its own design and threat review for identity binding, key custody, delegation, revocation, recovery, auditability, metadata leakage, retention, and failure handling.
+An encrypted evidence package—based on the concept previously explored separately in PayLock—is recorded as a future roadmap capability only. The package would be bound to the original party registered in the request, and opening it must verify that registered origin identity rather than merely accepting a link or document identifier. CEE will not import PayLock runtime code or make it a dependency in this foundation change. Any future integration requires its own design and threat review for identity binding, key custody, delegation, revocation, recovery, auditability, metadata leakage, retention, and failure handling.
 
 Conventional transport/storage security is a production deployment requirement, not a claim that the present prototype already provides a protected evidence vault.
 
