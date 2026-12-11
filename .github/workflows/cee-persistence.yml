@@ -1,0 +1,64 @@
+name: CEE MySQL Persistence Integration
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cee-persistence.yml"
+      - "alembic.ini"
+      - "migrations/**"
+      - "pyproject.toml"
+      - "src/cee/persistence/**"
+      - "tests/integration/**"
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  mysql-integration:
+    name: MySQL schema, migration, and tenant-boundary tests
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_DATABASE: cee_test
+          MYSQL_USER: cee_test
+          MYSQL_PASSWORD: cee-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent -h 127.0.0.1 -uroot -proot-test-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      CEE_DATABASE_URL: mysql+pymysql://cee_test:cee-test-password@127.0.0.1:3306/cee_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: python -m pip install -e ".[backend]"
+
+      - name: Apply database migrations
+        run: alembic upgrade head
+
+      - name: Run MySQL integration tests
+        run: python -m unittest discover -s tests/integration -v
+
+      - name: Verify model and migration parity
+        run: alembic check
+
+      - name: Verify migration revision
+        run: alembic current
