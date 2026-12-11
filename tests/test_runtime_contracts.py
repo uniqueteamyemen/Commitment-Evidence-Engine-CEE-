@@ -179,6 +179,45 @@ class JobLifecycleTests(unittest.TestCase):
         with self.assertRaises(RuntimeContractError):
             transition_job(failed, JobState.QUEUED, T0 + timedelta(seconds=3))
 
+    def test_running_and_succeeded_progress_invariants(self):
+        job = self.make_job()
+        with self.assertRaises(RuntimeContractError):
+            transition_job(
+                job,
+                JobState.RUNNING,
+                T0 + timedelta(seconds=1),
+                worker_id="worker-1",
+                lease_expires_at=T0 + timedelta(minutes=1),
+                progress_permille=1000,
+            )
+
+        with self.assertRaises(RuntimeContractError):
+            PipelineJob(
+                job_id="job-invalid",
+                case_id="case-1",
+                stage=JobStage.ACQUISITION,
+                state=JobState.SUCCEEDED,
+                created_at=T0,
+                updated_at=T0 + timedelta(seconds=1),
+                attempt=1,
+                progress_permille=999,
+                started_at=T0,
+                finished_at=T0 + timedelta(seconds=1),
+            )
+
+    def test_executed_job_cannot_have_zero_attempts(self):
+        with self.assertRaises(RuntimeContractError):
+            PipelineJob(
+                job_id="job-invalid",
+                case_id="case-1",
+                stage=JobStage.ACQUISITION,
+                state=JobState.FAILED,
+                created_at=T0,
+                updated_at=T0 + timedelta(seconds=1),
+                failure_code="WORKER_CRASH",
+                finished_at=T0 + timedelta(seconds=1),
+            )
+
     def test_terminal_job_cannot_be_reopened(self):
         running = transition_job(
             self.make_job(),
