@@ -1,49 +1,79 @@
 # Architecture Decision Log
 
-ADR-001 — Independent repository.
-CEE is a new independent codebase. Obama-juncture remains closed and frozen. PayLock, CHAOS-GOV and SSDD are references, not runtime dependencies.
+## ADR-001 — Independent product repository
 
-ADR-002 — Four record classes.
-C0, E, S and V are separate. A raw artifact is not a normalized signal, and neither is a verdict.
+**Decision:** CEE is a new independent project. Obama-juncture remains closed and frozen; PayLock, CHAOS-GOV, and SSDD are reference sources, not runtime dependencies.
 
-ADR-003 — Pure deterministic judge.
-No model, network, clock, filesystem, or mutation inside judge(). Time and rules are explicit inputs.
+**Reason:** Reuse design patterns and regression fixtures without coupling distinct domain contracts or reopening finalized research repositories.
 
-ADR-004 — Human approval for C0.
-An LLM may propose a structured draft only. Only an authorized reviewer can approve and freeze C0.
+## ADR-002 — Four records, not three
 
-ADR-005 — Evidence coverage is an admissibility gate.
-Missing records cannot establish non-execution unless a reviewed, bounded source/period/scope coverage contract applies.
+**Decision:** Keep C0 (commitment), E (raw evidence), S (normalized signals), and V (assessment) separate.
 
-ADR-006 — Blocker needs causal link.
-A blocker requires occurrence, criterion relevance, temporal overlap, and reviewed causal support. A third-party event alone does not prove obstruction.
+**Reason:** One document can produce several evidence items and signals; evidence may support or contradict signals; the judgment must remain traceable to all inputs.
 
-ADR-007 — No intent inference.
-Abandoned, fraud, negligence, and motive are not kernel outputs.
+## ADR-003 — Pure deterministic judge
 
-ADR-008 — Exact numeric semantics.
-Integers for quantities, no implicit unit conversion, no binary floats. Qs32.32 is not mandatory.
+**Decision:** No LLM, network, system clock, filesystem, or external mutation inside `judge()`.
 
-ADR-009 — Obama-juncture fixture boundary.
-Any Obama-juncture material is separate regression-only material, not commercial validation.
+**Reason:** The same explicit inputs must always produce the same assessment and digest.
 
-ADR-010 — Closed criteria DSL.
-v0.1 executable scope is only a positive integer quantity threshold with exact unit, scope and interval. Free-text criteria are not executable.
+## ADR-004 — Human-approved commitment freeze
 
-ADR-011 — One platform, domain-specific profiles.
-All commercial use cases remain profiles or workflows in the same CEE repository/package. Shared evidence/provenance/replay contracts do not force different domains into one verdict vocabulary.
+**Decision:** An LLM may propose `CommitmentDraft`; only an authorized human may approve and freeze C0.
 
-ADR-012 — Accountant-first commercial validation.
-The first commercial validation target is legally recognized accountants, statutory auditors, forensic accountants, and audit firms. Initial scope is structured transaction-evidence reconciliation and explainable exceptions. CEE is not a general ledger, ERP, autonomous auditor, fraud adjudicator, or replacement for professional judgment.
+**Reason:** Extraction is fallible and cannot define the obligation by itself.
 
-ADR-013 — Multi-party project evidence.
-Civil-society and funded-project workflows support a variable number of participants, each with explicit role and attributable submissions. A common case may involve a commissioning organization, an implementer, and an intermediary; the system is not hard-coded to exactly three parties. Participant authorization and tenant management belong above the deterministic kernel.
+## ADR-005 — Evidence coverage is a gate
 
-ADR-014 — Supplier ratios only; no warehouse product.
-Warehouse management, inventory control, stocktaking, and manufacturing execution are excluded. The retained scope is arithmetic for contracted, delivered, and accepted supplier quantities. Delivery and acceptance ratios are distinct; neither is a general supplier trust score. This does not alter the v0.1 commitment truth table.
+**Decision:** Missing evidence is not evidence of non-execution unless a reviewed coverage contract bounds the source population, time interval, and scope.
 
-ADR-015 — Advanced cryptographic evidence packages deferred.
-Current SHA-256 use is for integrity/reproducibility, not encryption or proof of authorship/truth. A future encrypted evidence package inspired by prior separate PayLock work must be bound to the original party registered in the request; opening must verify that origin identity. This is a roadmap item only. PayLock remains a separate codebase and runtime; no code dependency is introduced by this decision.
+**Reason:** Avoid false conclusions from incomplete, unavailable, or fragmented records.
 
-ADR-016 — Domain opportunities require authoritative sources and human boundaries.
-Credential verification, legal archive lookup, and healthcare/insurance claim consistency remain future candidates until an authoritative access route, privacy requirements, and domain-specific acceptance tests exist. CEE does not autonomously issue legal, medical, or audit conclusions.
+## ADR-006 — Blocker requires causality
+
+**Decision:** A blocker requires evidence of occurrence, criterion relevance, temporal overlap, and a reviewed causal link. Attribution is reported separately.
+
+**Reason:** A coincident law, policy, crisis, or third-party event is not proof that it prevented a specific action.
+
+## ADR-007 — No abandonment inference
+
+**Decision:** `ABANDONED` is excluded from the kernel status vocabulary.
+
+**Reason:** It implies intent not established by the four state dimensions and evidence contract.
+
+## ADR-008 — Exact numeric semantics, not mandatory Q32.32
+
+**Decision:** Use integers, integer minor currency units, and exact decimal/rational representations with explicit comparison and rounding rules. Q32.32 is not mandatory.
+
+**Reason:** The initial product performs typed comparisons, not continuous simulation. A second implementation is deferred until Python golden vectors are stable.
+
+## ADR-009 — Historical Obama data is regression-only
+
+**Decision:** Obama-juncture cases are test fixtures for lifecycle, chronology, and no-look-ahead behavior only.
+
+**Reason:** The records do not constitute six fully specified commercial commitments or prove commercial generalization. The Guantánamo/NDAA example is not accepted as causal obstruction of the original 2010 due date.
+
+## ADR-010 — Hashes are not a complete tamper-proofing claim
+
+**Decision:** Use canonical serialization, content digests, append-only records, and replay. Do not claim a local hash chain is tamper-proof against privileged rewriting.
+
+**Reason:** An administrator capable of rewriting the entire store can recompute a local chain. Independent timestamping/anchoring and key controls are later hardening tasks.
+
+## ADR-011 — Build the contract before runtime
+
+**Decision:** The executable kernel in this repository is a review prototype. A production release or merge is blocked on review of the v0.1 product contract, domain model, truth table, criterion semantics, and acceptance matrix.
+
+**Reason:** A deterministic implementation of an ambiguous domain rule is still wrong; coding must not freeze unresolved semantics by accident. Prototype tests are evidence about implementation consistency, not a substitute for domain sign-off.
+
+## ADR-012 — C0 transitions are represented by C0 records
+
+**Decision:** C0 issuance, amendment, and supersession are not duplicated as normalized signals. Supersession is derived only from a visible, approved successor C0 linked by `supersedes` and backed by its own admitted source evidence.
+
+**Reason:** A signal label cannot prove that a successor commitment exists or that the old version has actually been replaced.
+
+## ADR-013 — Signal admission requires an explicit review reference
+
+**Decision:** Every non-pending normalized signal carries `review_decision_id`; blocker causality is bound to that same decision reference. Suspension/resume pairs use a stable `suspension_id`.
+
+**Reason:** A bare status flag is not enough to reconstruct who approved an event or which lifecycle instance a resume closes.
