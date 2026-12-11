@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "artifacts/cee-kernel-source.tar.xz"
+      - "artifacts/cee-multiprofile-overlay.tar.xz"
       - ".github/workflows/cee-kernel.yml"
       - "README.md"
       - "docs/**"
@@ -30,14 +31,22 @@ jobs:
 
       - name: Verify source archive SHA-256
         id: verify_archive
+      - name: Verify multi-profile overlay SHA-256
+        id: verify_overlay
         run: |
-          echo "1d85e357b9fc1bf2c09eea3c36a2ca51b68f7e7e2d5bcb65c44338f51ffc78e7  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
+          echo "4c0e642bba27189711d86b8cae272d9bf42a022b2f96b67c29165ca5b9df3b79  artifacts/cee-multiprofile-overlay.tar.xz" | sha256sum --check
+        run: |
+          echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
 
       - name: Extract source package
         id: extract_source
         run: |
           mkdir -p .cee-source
           tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
+
+      - name: Apply multi-profile overlay
+        id: apply_overlay
+        run: tar -xJf artifacts/cee-multiprofile-overlay.tar.xz -C .cee-source
 
       - name: Compile source and tests
         id: compile
@@ -129,6 +138,8 @@ jobs:
           CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
           PYTHON_RESULT: ${{ steps.setup_python.outcome }}
           ARCHIVE_RESULT: ${{ steps.verify_archive.outcome }}
+          OVERLAY_RESULT: ${{ steps.verify_overlay.outcome }}
+          APPLY_OVERLAY_RESULT: ${{ steps.apply_overlay.outcome }}
           EXTRACT_RESULT: ${{ steps.extract_source.outcome }}
           COMPILE_RESULT: ${{ steps.compile.outcome }}
           TESTS_RESULT: ${{ steps.unit_tests.outcome }}
@@ -162,7 +173,9 @@ jobs:
             echo "|---|---|"
             echo "| Checkout | \`${CHECKOUT_RESULT:-not run}\` |"
             echo "| Python setup | \`${PYTHON_RESULT:-not run}\` |"
-            echo "| Archive SHA-256 | \`${ARCHIVE_RESULT:-not run}\` |"
+            echo "| Core archive SHA-256 | \`${ARCHIVE_RESULT:-not run}\` |"
+            echo "| Overlay SHA-256 | \`${OVERLAY_RESULT:-not run}\` |"
+            echo "| Overlay application | \`${APPLY_OVERLAY_RESULT:-not run}\` |"
             echo "| Source extraction | \`${EXTRACT_RESULT:-not run}\` |"
             echo "| Compilation | \`${COMPILE_RESULT:-not run}\` |"
             echo "| Unit tests | \`${TESTS_RESULT:-not run}\` |"

@@ -48,22 +48,33 @@ All executable profiles emit a common hash-sealed assessment envelope; reference
 7. [`docs/PLATFORM_ARCHITECTURE_v0.1.md`](docs/PLATFORM_ARCHITECTURE_v0.1.md)
 8. [`docs/RESEARCH_PROFILE_v0.1.md`](docs/RESEARCH_PROFILE_v0.1.md)
 
-## Run the kernel
+## Source packages
 
-Run synthetic end-to-end assessments:
-
-```bash
-PYTHONPATH=src python examples/minimal_assessment.py
-PYTHONPATH=src python examples/research_source_review.py
-```
-
-Run automated tests:
+The executable snapshot is distributed as a verified core archive plus a verified multi-profile overlay. Extract them in this order:
 
 ```bash
-PYTHONPATH=src:tests python -m unittest discover -s tests -v
+mkdir -p .cee-source
+tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
+tar -xJf artifacts/cee-multiprofile-overlay.tar.xz -C .cee-source
 ```
 
-The current source bundle contains 78 automated unit tests. The separate commitment acceptance matrix defines 35 broader release checks; not all are implemented yet, notably the privileged-writer threat-model and production coverage assurance. The experimental research matcher has its own focused contract tests and does not claim thesis validation.
+- Core archive SHA-256: `3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0`
+- Multi-profile overlay SHA-256: `4c0e642bba27189711d86b8cae272d9bf42a022b2f96b67c29165ca5b9df3b79`
+
+Run both profile examples:
+
+```bash
+PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
+PYTHONPATH=.cee-source/src python .cee-source/examples/research_source_review.py
+```
+
+Run the tests:
+
+```bash
+PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
+```
+
+The combined snapshot contains 78 automated unit tests. The separate commitment acceptance matrix defines 35 broader release checks; not all are implemented yet. The experimental research matcher has its own focused contract tests and does not claim thesis validation.
 
 ## Percentage semantics
 
