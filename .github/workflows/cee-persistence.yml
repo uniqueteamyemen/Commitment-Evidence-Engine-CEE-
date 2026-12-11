@@ -57,5 +57,8 @@ jobs:
       - name: Run MySQL integration tests
         run: python -m unittest discover -s tests/integration -v
 
+      - name: Verify model and migration parity
+        run: alembic check
+
       - name: Verify migration revision
         run: alembic current
