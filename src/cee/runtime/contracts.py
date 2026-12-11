@@ -264,10 +264,26 @@ class PipelineJob:
             if self.finished_at is None or self.worker_id is not None or self.lease_expires_at is not None:
                 raise RuntimeContractError("terminal jobs require finished_at and cannot retain a worker lease")
 
+        if self.state in {
+            JobState.RUNNING,
+            JobState.SUCCEEDED,
+            JobState.PARTIAL,
+            JobState.BLOCKED,
+            JobState.FAILED,
+        } and self.attempt < 1:
+            raise RuntimeContractError("executed jobs require at least one attempt")
+        if self.state == JobState.RUNNING:
+            if self.progress_permille == 1000:
+                raise RuntimeContractError("running jobs cannot report completed progress")
+            if self.failure_code is not None:
+                raise RuntimeContractError("running jobs cannot carry failure_code")
         if self.state in {JobState.FAILED, JobState.BLOCKED} and self.failure_code is None:
             raise RuntimeContractError("failed and blocked jobs require a stable failure_code")
-        if self.state == JobState.SUCCEEDED and self.failure_code is not None:
-            raise RuntimeContractError("succeeded jobs cannot carry failure_code")
+        if self.state == JobState.SUCCEEDED:
+            if self.failure_code is not None:
+                raise RuntimeContractError("succeeded jobs cannot carry failure_code")
+            if self.progress_permille != 1000:
+                raise RuntimeContractError("succeeded jobs must report completed progress")
 
     def to_dict(self) -> dict[str, str | int | None]:
         return {
@@ -442,9 +458,10 @@ class RunManifest:
         object.__setattr__(self, "created_at", parse_timestamp(self.created_at, "run.created_at"))
         if not isinstance(self.inputs, (tuple, list)):
             raise RuntimeContractError("run.inputs must be a sequence of RunInputRef records")
-        inputs = tuple(sorted(self.inputs, key=lambda item: item.input_id))
-        if any(not isinstance(item, RunInputRef) for item in inputs):
+        raw_inputs = tuple(self.inputs)
+        if any(not isinstance(item, RunInputRef) for item in raw_inputs):
             raise RuntimeContractError("run.inputs must contain RunInputRef records")
+        inputs = tuple(sorted(raw_inputs, key=lambda item: item.input_id))
         input_ids = [item.input_id for item in inputs]
         if len(input_ids) != len(set(input_ids)):
             raise RuntimeContractError("run.inputs cannot contain duplicate input_id values")
