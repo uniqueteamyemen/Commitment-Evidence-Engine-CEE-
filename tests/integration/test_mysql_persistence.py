@@ -59,8 +59,9 @@ class MySQLPersistenceIntegrationTests(unittest.TestCase):
 
     def _create_input(self, tenant_id, case_id, *, suffix=None, idem=None):
         suffix = suffix or uuid4().hex
+        input_id = f"input-{suffix}"
         row = CaseInputRow(
-            input_id=f"input-{suffix}",
+            input_id=input_id,
             tenant_id=tenant_id,
             case_id=case_id,
             submitted_by="user-test",
@@ -73,7 +74,7 @@ class MySQLPersistenceIntegrationTests(unittest.TestCase):
         )
         with Session(self.engine) as session, session.begin():
             session.add(row)
-        return row.input_id
+        return input_id
 
     def test_migration_creates_all_platform_tables(self):
         names = set(inspect(self.engine).get_table_names())
@@ -242,6 +243,7 @@ class MySQLPersistenceIntegrationTests(unittest.TestCase):
                     created_at=NOW,
                 )
             )
+            session.flush()
             session.add(
                 AssessmentResultRow(
                     result_id=f"result-{uuid4().hex}",
