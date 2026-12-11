@@ -19,27 +19,116 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v4
 
       - name: Set up Python
+        id: setup_python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Verify source archive SHA-256
+        id: verify_archive
         run: |
           echo "3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0  artifacts/cee-kernel-source.tar.xz" | sha256sum --check
 
       - name: Extract source package
+        id: extract_source
         run: |
           mkdir -p .cee-source
           tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
 
       - name: Compile source and tests
+        id: compile
         run: python -m compileall -q .cee-source/src .cee-source/tests
 
       - name: Run unit tests
-        run: PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
+        id: unit_tests
+        shell: bash
+        run: |
+          set +e
+          PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v > unit-tests.log 2>&1
+          test_exit_code=$?
+          set -e
+
+          cat unit-tests.log
+
+          test_count="$(grep -E '^Ran [0-9]+ tests?' unit-tests.log | tail -n 1 | sed -E 's/^Ran ([0-9]+) tests?.*/\1/' || true)"
+          test_result="$(grep -E '^(OK|FAILED([[:space:]]|$))' unit-tests.log | tail -n 1 || true)"
+
+          echo "test_count=${test_count:-not available}" >> "$GITHUB_OUTPUT"
+          echo "test_result=${test_result:-not available}" >> "$GITHUB_OUTPUT"
+          exit "$test_exit_code"
 
       - name: Run deterministic example
-        run: PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
+        id: example
+        shell: bash
+        run: |
+          set +e
+          PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py > deterministic-example.log 2>&1
+          example_exit_code=$?
+          set -e
+
+          cat deterministic-example.log
+
+          primary_status="$(sed -n 's/^primary_status: *//p' deterministic-example.log | tail -n 1)"
+          verdict_hash="$(sed -n 's/^verdict_hash: *//p' deterministic-example.log | tail -n 1)"
+
+          echo "primary_status=${primary_status:-not available}" >> "$GITHUB_OUTPUT"
+          echo "verdict_hash=${verdict_hash:-not available}" >> "$GITHUB_OUTPUT"
+          exit "$example_exit_code"
+
+      - name: Publish GitHub Actions summary
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          PYTHON_RESULT: ${{ steps.setup_python.outcome }}
+          ARCHIVE_RESULT: ${{ steps.verify_archive.outcome }}
+          EXTRACT_RESULT: ${{ steps.extract_source.outcome }}
+          COMPILE_RESULT: ${{ steps.compile.outcome }}
+          TESTS_RESULT: ${{ steps.unit_tests.outcome }}
+          TEST_COUNT: ${{ steps.unit_tests.outputs.test_count || 'not available' }}
+          TEST_RUNNER_RESULT: ${{ steps.unit_tests.outputs.test_result || 'not available' }}
+          EXAMPLE_RESULT: ${{ steps.example.outcome }}
+          EXAMPLE_PRIMARY_STATUS: ${{ steps.example.outputs.primary_status || 'not available' }}
+          EXAMPLE_VERDICT_HASH: ${{ steps.example.outputs.verdict_hash || 'not available' }}
+        shell: bash
+        run: |
+          {
+            echo "# CEE Kernel Verification"
+            echo
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Overall job | **${JOB_RESULT}** |"
+            echo "| Repository | \`${GITHUB_REPOSITORY}\` |"
+            echo "| Branch / ref | \`${GITHUB_REF_NAME}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Workflow run | [#${GITHUB_RUN_NUMBER}](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |"
+            echo
+            echo "## Verification stages"
+            echo
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Checkout | \`${CHECKOUT_RESULT:-not run}\` |"
+            echo "| Python setup | \`${PYTHON_RESULT:-not run}\` |"
+            echo "| Archive SHA-256 | \`${ARCHIVE_RESULT:-not run}\` |"
+            echo "| Source extraction | \`${EXTRACT_RESULT:-not run}\` |"
+            echo "| Compilation | \`${COMPILE_RESULT:-not run}\` |"
+            echo "| Unit tests | \`${TESTS_RESULT:-not run}\` |"
+            echo "| Deterministic example | \`${EXAMPLE_RESULT:-not run}\` |"
+            echo
+            echo "## Test results"
+            echo
+            echo "- **Tests executed:** \`${TEST_COUNT}\`"
+            echo "- **Test runner result:** \`${TEST_RUNNER_RESULT}\`"
+            echo
+            echo "## Deterministic example"
+            echo
+            echo "- **Primary status:** \`${EXAMPLE_PRIMARY_STATUS}\`"
+            echo "- **Verdict SHA-256:** \`${EXAMPLE_VERDICT_HASH}\`"
+            echo
+            echo "---"
+            echo "Generated automatically for every workflow run, including runs where an earlier stage fails."
+          } >> "$GITHUB_STEP_SUMMARY"
