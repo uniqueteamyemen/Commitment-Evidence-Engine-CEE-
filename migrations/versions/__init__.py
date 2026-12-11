@@ -1,0 +1,1 @@
+"""CEE Alembic migration versions."""
