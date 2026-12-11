@@ -87,9 +87,31 @@ The retained scope is limited to arithmetic derived from agreed supplier quantit
 - delivered_ratio = delivered_quantity / contracted_quantity × 100
 - accepted_ratio = accepted_quantity / contracted_quantity × 100
 
-The calculation must use the applicable approved contract version, matching unit and scope, deduplicated delivery events, and explicit amendments. Over-delivery may be shown as a value above 100%; it must not be silently capped. A delivered quantity is not automatically an accepted quantity. The ratio is a transparent metric, not a broad supplier trust score or prediction.
+The calculation is valid only when the approved contracted quantity is positive. It must use the applicable approved contract version, matching unit and scope, deduplicated delivery events, and explicit amendments. If the denominator is zero, missing, or ambiguous, return a non-calculable result rather than a percentage. Over-delivery may be shown as a value above 100%; it must not be silently capped. A delivered quantity is not automatically an accepted quantity. The ratio is a transparent metric, not a broad supplier trust score or prediction.
 
 **Lifecycle:** planned narrow capability associated with procurement / commitment workflows; not a warehouse product and not implemented as a separate runtime profile in v0.1.
+
+### 3.4 Construction and milestone completion ratio
+
+Construction progress is a separate measurement problem from supplier delivery. It should use a pre-approved bill of quantities (BOQ), contract milestones, or another explicit measurement baseline.
+
+For BOQ-based contracts, preserve per line item:
+
+- approved contract quantity, unit, and rate;
+- claimed executed quantity;
+- measured quantity and the measurement record;
+- accepted quantity and the authorized inspection / engineer / consultant disposition;
+- approved variations and the contract version to which they apply.
+
+A value-weighted accepted completion ratio may be calculated as:
+
+**accepted completion ratio = sum(accepted quantity × approved rate) / sum(approved contract quantity × approved rate) × 100**
+
+The denominator must be positive. If the contract instead defines fixed milestone weights, use the approved milestone weights and record that calculation method. Do not mix measurement bases within one result.
+
+Show claimed, measured, and accepted progress separately. Invoices or progress narratives alone do not prove physical completion. Relevant evidence may include BOQ and drawings, site measurement sheets, inspection and test records, engineer / consultant certificates, acceptance minutes, approved change orders, and dated site evidence. Photos can support review but should not be the sole proof of quantity or quality.
+
+**Lifecycle:** planned within the project evidence review workflow; not part of warehouse management and not implemented in v0.1.
 
 ## 4. Later opportunities (not current commitments)
 

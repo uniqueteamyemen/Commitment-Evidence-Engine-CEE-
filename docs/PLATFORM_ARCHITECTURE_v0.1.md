@@ -70,14 +70,20 @@ Participant identity, organization membership, authorization, and tenancy belong
 
 CEE will not implement warehouse management, inventory control, stocktaking, warehouse operations, or manufacturing execution.
 
-The retained supplier function is limited to arithmetic using a known contracted quantity and admitted delivery/acceptance records:
+The retained supplier function is limited to arithmetic using a known positive contracted quantity and admitted delivery/acceptance records:
 
 - delivered_ratio = delivered_quantity / contracted_quantity × 100
 - accepted_ratio = accepted_quantity / contracted_quantity × 100
 
-Keep delivery separate from acceptance. Use the approved contract version, exact canonical unit and scope, deduplicated delivery events, and approved amendments. Do not silently cap over-delivery at 100%. The metric is not a supplier trust score, forecast, inventory balance, or proof of quality.
+Keep delivery separate from acceptance. Use the approved contract version, exact canonical unit and scope, deduplicated delivery events, and approved amendments. If the denominator is zero, missing, or ambiguous, return a non-calculable result. Do not silently cap over-delivery at 100%. The metric is not a supplier trust score, forecast, inventory balance, or proof of quality.
 
-For construction or milestone contracts, weighted completion rules require a separate profile contract and approved measurement basis; they must not be inferred from the supplier quantity formula.
+Construction progress is not calculated using the supplier ratio. A construction workflow uses a pre-approved BOQ, contract milestones, or explicit measurement baseline. For BOQ-based work, retain the contract quantity, unit and rate for each line, claimed quantity, measured quantity, accepted quantity, measurement evidence, inspection/engineer disposition, and approved variations. A value-weighted accepted completion ratio is:
+
+**accepted completion ratio = sum(accepted quantity × approved rate) / sum(approved contract quantity × approved rate) × 100**
+
+The denominator must be positive. Where a contract defines fixed milestone weights instead, use those approved weights and record the method. Preserve claimed, measured, and accepted progress as separate values. Relevant evidence may include BOQ/drawings, site measurement sheets, inspection and test records, engineer/consultant certificates, acceptance minutes, approved change orders, and dated site evidence. Invoices and progress narratives alone do not prove physical completion. Photos are supporting evidence, not sole proof of quantity or quality.
+
+This construction measurement belongs to the planned project evidence workflow, not the warehouse scope.
 
 ## 7. Cryptographic boundary
 
