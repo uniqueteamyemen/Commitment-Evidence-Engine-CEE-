@@ -87,6 +87,7 @@ class CaseInputRow(Base):
     __tablename__ = "case_inputs"
     __table_args__ = (
         UniqueConstraint("tenant_id", "input_id", name="uq_inputs_tenant_input"),
+        UniqueConstraint("tenant_id", "case_id", "input_id", name="uq_inputs_tenant_case_input"),
         UniqueConstraint("tenant_id", "case_id", "idempotency_key", name="uq_inputs_case_idempotency"),
         ForeignKeyConstraint(
             ["tenant_id", "case_id"], ["cases.tenant_id", "cases.case_id"],
