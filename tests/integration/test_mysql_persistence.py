@@ -42,6 +42,7 @@ class MySQLPersistenceIntegrationTests(unittest.TestCase):
         case_id = f"case-{suffix}"
         with Session(self.engine) as session, session.begin():
             session.add(TenantRow(tenant_id=tenant_id, name="Integration Tenant", created_at=NOW))
+            session.flush()
             session.add(
                 CaseRow(
                     case_id=case_id,
