@@ -19,6 +19,19 @@ See [Product Portfolio and Roadmap](docs/PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md) 
 
 This repository contains the v0.1 commitment contract and a dependency-free Python kernel, plus the first shared contracts for a multi-profile platform. A project chooses a versioned domain profile; profiles share provenance, source-state, canonical hashing, result envelopes, and reporting while retaining separate decision semantics. The commitment profile remains unchanged. The experimental research profile currently performs lexical and numeric-anchor comparison only. This is not a production release: profile-specific domain review, ingestion, source verification, and broader acceptance checks remain open.
 
+## Reviewable source code
+
+The implementation is checked in as ordinary Python files and is directly inspectable:
+
+- [src/cee/schema.py](src/cee/schema.py) — immutable domain records, validation, canonical serialization, and hashes.
+- [src/cee/judge.py](src/cee/judge.py) — pure deterministic C0/E/S/V assessment.
+- [src/cee/platform.py](src/cee/platform.py) — shared assessment envelope, profile registry, and source outcomes.
+- [src/cee/profiles/](src/cee/profiles/) — commitment and experimental research adapters.
+- [tests/](tests/) — the executable regression suite.
+- [examples/](examples/) — commitment and research example runs.
+
+The two preserved source archives remain in artifacts/ as integrity-checked snapshots. They are not the only carrier of the source. CI compares src/, tests/, and examples/ against those snapshots byte-for-byte before running the tests from the visible files.
+
 ## Core records
 
 - **C0 — Frozen Commitment:** the approved, immutable version of what is required.
@@ -48,45 +61,32 @@ All executable profiles emit a common hash-sealed assessment envelope; reference
 9. A hash is not encryption, authorship proof, or proof that the document's claims are true.
 10. A discrepancy is an item for review, not an automatic fraud, legal, medical, or audit conclusion.
 
-## Reading order
+## Normative documents
 
-1. [Product Portfolio and Roadmap](docs/PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md)
-2. [Product Contract](docs/PRODUCT_CONTRACT_v0.1.md)
-3. [Domain Model](docs/DOMAIN_MODEL_v0.1.md)
-4. [Judgment Truth Table](docs/JUDGMENT_TRUTH_TABLE_v0.1.md)
-5. [Acceptance Matrix](docs/ACCEPTANCE_MATRIX_v0.1.md)
-6. [Decision Log](docs/DECISION_LOG.md)
-7. [Implementation Status](docs/IMPLEMENTATION_STATUS_v0.1.md)
-8. [Platform Architecture](docs/PLATFORM_ARCHITECTURE_v0.1.md)
-9. [Research Profile](docs/RESEARCH_PROFILE_v0.1.md)
+- [Product Contract](docs/PRODUCT_CONTRACT_v0.1.md)
+- [Domain Model](docs/DOMAIN_MODEL_v0.1.md)
+- [Judgment Truth Table](docs/JUDGMENT_TRUTH_TABLE_v0.1.md)
+- [Decision Log](docs/DECISION_LOG.md)
+- [Acceptance Matrix](docs/ACCEPTANCE_MATRIX_v0.1.md)
+- [Product Portfolio and Roadmap](docs/PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md)
+- [Implementation Status](docs/IMPLEMENTATION_STATUS_v0.1.md)
+- [Platform Architecture](docs/PLATFORM_ARCHITECTURE_v0.1.md)
+- [Research Profile](docs/RESEARCH_PROFILE_v0.1.md)
 
-## Source packages
+The Decision Log and Judgment Truth Table are the canonical v0.1 contract files. CI verifies the packaged source snapshot and the visible Python implementation; any contract change must update its normative source intentionally, with a matching ruleset/test review.
 
-The executable snapshot is distributed as a verified core archive plus a verified multi-profile overlay. Extract them in this order:
-
-~~~bash
-mkdir -p .cee-source
-tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source
-tar -xJf artifacts/cee-multiprofile-overlay.tar.xz -C .cee-source
-~~~
-
-- Core archive SHA-256: 3ce1f773eef0993d13e565d84723789c4006214981a169e16f1eea292b3142c0
-- Multi-profile overlay SHA-256: 4c0e642bba27189711d86b8cae272d9bf42a022b2f96b67c29165ca5b9df3b79
-
-Run both profile examples:
+## Run locally
 
 ~~~bash
-PYTHONPATH=.cee-source/src python .cee-source/examples/minimal_assessment.py
-PYTHONPATH=.cee-source/src python .cee-source/examples/research_source_review.py
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+PYTHONPATH=src:tests python -m unittest discover -s tests -v
+PYTHONPATH=src python examples/minimal_assessment.py
+PYTHONPATH=src python examples/research_source_review.py
 ~~~
 
-Run the tests:
-
-~~~bash
-PYTHONPATH=.cee-source/src:.cee-source/tests python -m unittest discover -s .cee-source/tests -v
-~~~
-
-The combined snapshot contains 78 automated unit tests. The separate commitment acceptance matrix defines 35 broader release checks; not all are implemented yet. The experimental research matcher has its own focused contract tests and does not claim thesis validation.
+The suite contains **78 automated unit tests**. The sample commitment example prints a full deterministic assessment including primary_status and verdict_hash. Example data is synthetic; it is not a benchmark or a customer verification result.
 
 ## Percentage semantics
 
