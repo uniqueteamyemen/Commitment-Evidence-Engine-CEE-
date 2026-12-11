@@ -13,7 +13,7 @@ The platform MUST NOT force every domain into one universal verdict vocabulary. 
 
 ## 2. Shared platform layer
 
-The target shared layer is responsible for: These are architecture responsibilities, not a claim that every item is present in the current prototype; see IMPLEMENTATION_STATUS_v0.1.md for the implementation boundary.
+The target shared layer has the following responsibilities. These describe the intended architecture, not a claim that every item is present in the current prototype; see IMPLEMENTATION_STATUS_v0.1.md for the implementation boundary.
 
 1. **Source observations:** whether a source was checked, valid, empty, unavailable, fetch-failed, extraction-failed, or partially acquired. These states are not interchangeable.
 2. **Evidence identity:** stable evidence IDs, artifact SHA-256, media type, locator, provenance, and separate occurrence/publication/capture/record/review times. Where a case has multiple participants, provenance must identify the submitting party and its role/capacity without confusing submitter identity with source authority.
