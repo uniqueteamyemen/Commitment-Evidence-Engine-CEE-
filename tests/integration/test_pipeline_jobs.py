@@ -131,9 +131,8 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             )
 
     def test_claim_finalizes_more_than_one_hundred_expired_jobs_without_starvation(self):
-        now = datetime.now(UTC)
         expired_ids = [f"expired-{uuid4().hex}" for _ in range(101)]
-        expired_created_at = now - timedelta(minutes=2)
+        expired_created_at = datetime.now(UTC) - timedelta(minutes=2)
         with self.session_factory() as session, session.begin():
             session.add_all([
                 PipelineJobRow(
@@ -150,7 +149,7 @@ class PipelineJobIntegrationTests(unittest.TestCase):
                     started_at=expired_created_at,
                     finished_at=None,
                     worker_id="worker-that-disappeared",
-                    lease_expires_at=now - timedelta(seconds=1),
+                    lease_expires_at=expired_created_at + timedelta(minutes=1),
                     lease_token=str(uuid4()),
                     available_at=expired_created_at,
                     cancel_requested_at=None,
@@ -165,9 +164,16 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             ])
 
         later_job = self.create_job(payload={"should_be_claimed": True})
-        # Ensure the newly created job's available_at is not in the future
-        # relative to the deterministic claim timestamp.
         now = datetime.now(UTC) + timedelta(seconds=1)
+        with self.session_factory() as session, session.begin():
+            for row in session.execute(
+                select(PipelineJobRow).where(
+                    PipelineJobRow.tenant_id == self.tenant_id,
+                    PipelineJobRow.job_id.in_(expired_ids),
+                )
+            ).scalars():
+                row.lease_expires_at = now - timedelta(seconds=1)
+
         claimed = self.repository.claim_next(
             worker_id="worker-after-expired-batch",
             lease_seconds=60,
@@ -618,42 +624,3 @@ os._exit(17)
 
 if __name__ == "__main__":
     unittest.main()
-        job = self.create_job(max_attempts=2)
-        now = datetime.now(UTC)
-        first = self.repository.claim_next(
-            worker_id="worker-a", lease_seconds=60, now=now
-        )
-        retry = self.repository.fail_attempt(
-            tenant_id=self.tenant_id,
-            case_id=self.case_id,
-            job_id=job.job_id,
-            worker_id="worker-a",
-            lease_token=first.lease_token,
-            failure_code="SOURCE_TIMEOUT",
-            failure_detail="first timeout",
-            retry_delay_seconds=0,
-            now=now + timedelta(seconds=1),
-        )
-        self.assertEqual(retry.state, "queued")
-        self.assertEqual(retry.last_error_code, "SOURCE_TIMEOUT")
-
-        second = self.repository.claim_next(
-            worker_id="worker-b",
-            lease_seconds=60,
-            now=now + timedelta(seconds=1),
-        )
-        self.assertEqual(second.attempt, 2)
-        failed = self.repository.fail_attempt(
-            tenant_id=self.tenant_id,
-            case_id=self.case_id,
-            job_id=job.job_id,
-            worker_id="worker-b",
-            lease_token=second.lease_token,
-            failure_code="SOURCE_TIMEOUT",
-            failure_detail="second timeout",
-            retry_delay_seconds=0,
-            now=now + timedelta(seconds=2),
-        )
-        self.assertEqual(failed.state, "failed")
-        self.assertEqual(failed.failure_code, "SOURCE_TIMEOUT")
-        self.assertEqual(failed.failure_detail, "second timeout")
