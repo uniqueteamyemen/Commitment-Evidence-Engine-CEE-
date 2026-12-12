@@ -79,7 +79,7 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
         last_error = None
         while time.monotonic() < deadline:
             if process.poll() is not None:
-                diagnostic = process.stderr.read() if process.stderr is not None else ""
+                diagnostic = self._take_stderr(process)
                 self.fail(
                     "CEE API process exited before readiness "
                     f"with code {process.returncode}. stderr:\\n{diagnostic}"
@@ -91,17 +91,25 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
             except (OSError, URLError) as exc:
                 last_error = exc
             time.sleep(0.2)
-        self._stop_server(process)
-        diagnostic = process.stderr.read() if process.stderr is not None else ""
+        diagnostic = self._stop_server(process)
         self.fail(
             f"CEE API did not become ready; last error: {last_error!r}. "
             f"stderr:\\n{diagnostic}"
         )
 
     @staticmethod
-    def _stop_server(process: subprocess.Popen | None) -> None:
+    def _take_stderr(process: subprocess.Popen) -> str:
+        if process.stderr is None:
+            return ""
+        try:
+            return process.stderr.read()
+        finally:
+            process.stderr.close()
+
+    @classmethod
+    def _stop_server(cls, process: subprocess.Popen | None) -> str:
         if process is None:
-            return
+            return ""
         if process.poll() is None:
             process.terminate()
             try:
@@ -109,6 +117,7 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=10)
+        return cls._take_stderr(process)
 
     @staticmethod
     def _json_request(url: str, method: str, payload: dict | None = None):
