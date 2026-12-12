@@ -107,6 +107,16 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             worker_id="worker-old", lease_seconds=60, now=now
         )
         self.assertEqual(first.job_id, job.job_id)
+        first_with_progress = self.repository.heartbeat(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-old",
+            lease_token=first.lease_token,
+            lease_seconds=60,
+            progress_permille=700,
+        )
+        self.assertEqual(first_with_progress.progress_permille, 700)
 
         with self.session_factory() as session, session.begin():
             row = session.execute(
@@ -118,6 +128,7 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             worker_id="worker-new", lease_seconds=60, now=now
         )
         self.assertEqual(second.job_id, job.job_id)
+        self.assertEqual(second.progress_permille, 0)
         self.assertNotEqual(first.lease_token, second.lease_token)
 
         with self.assertRaises(JobLeaseLostError):
@@ -129,6 +140,132 @@ class PipelineJobIntegrationTests(unittest.TestCase):
                 lease_token=first.lease_token,
                 now=now,
             )
+
+    def test_claim_finalizes_more_than_one_hundred_expired_jobs_without_starvation(self):
+        expired_ids = [f"expired-{uuid4().hex}" for _ in range(101)]
+        expired_created_at = datetime.now(UTC) - timedelta(minutes=2)
+        with self.session_factory() as session, session.begin():
+            session.add_all([
+                PipelineJobRow(
+                    job_id=job_id,
+                    tenant_id=self.tenant_id,
+                    case_id=self.case_id,
+                    stage=JobStage.EXTRACTION.value,
+                    state="running",
+                    created_at=expired_created_at + timedelta(microseconds=index),
+                    updated_at=expired_created_at + timedelta(microseconds=index),
+                    attempt=1,
+                    max_attempts=1,
+                    progress_permille=0,
+                    started_at=expired_created_at,
+                    finished_at=None,
+                    worker_id="worker-that-disappeared",
+                    lease_expires_at=expired_created_at + timedelta(minutes=1),
+                    lease_token=str(uuid4()),
+                    available_at=expired_created_at,
+                    cancel_requested_at=None,
+                    failure_code=None,
+                    failure_detail=None,
+                    last_error_code=None,
+                    last_error_detail=None,
+                    payload_json={},
+                    checkpoint_json={},
+                )
+                for index, job_id in enumerate(expired_ids)
+            ])
+
+        later_job = self.create_job(payload={"should_be_claimed": True})
+        now = datetime.now(UTC) + timedelta(seconds=1)
+        with self.session_factory() as session, session.begin():
+            for row in session.execute(
+                select(PipelineJobRow).where(
+                    PipelineJobRow.tenant_id == self.tenant_id,
+                    PipelineJobRow.job_id.in_(expired_ids),
+                )
+            ).scalars():
+                row.lease_expires_at = now - timedelta(seconds=1)
+
+        claimed = self.repository.claim_next(
+            worker_id="worker-after-expired-batch",
+            lease_seconds=60,
+            now=now,
+        )
+
+        self.assertEqual(claimed.job_id, later_job.job_id)
+        self.assertEqual(claimed.state, "running")
+        with self.session_factory() as session:
+            expired_rows = session.execute(
+                select(PipelineJobRow).where(
+                    PipelineJobRow.tenant_id == self.tenant_id,
+                    PipelineJobRow.job_id.in_(expired_ids),
+                )
+            ).scalars().all()
+        self.assertEqual(len(expired_rows), 101)
+        self.assertTrue(all(row.state == "failed" for row in expired_rows))
+        self.assertTrue(all(row.failure_code == "LEASE_RETRY_LIMIT" for row in expired_rows))
+
+    def test_retry_resets_progress_but_preserves_checkpoints(self):
+        job = self.create_job(max_attempts=2)
+        first = self.repository.claim_next(
+            worker_id="worker-first-attempt", lease_seconds=60
+        )
+        self.repository.heartbeat(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-first-attempt",
+            lease_token=first.lease_token,
+            lease_seconds=60,
+            progress_permille=700,
+        )
+
+        checkpoint_input = {"document_id": "document-1"}
+        input_sha256 = hashlib.sha256(canonical_bytes(checkpoint_input)).hexdigest()
+        self.repository.save_checkpoint(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-first-attempt",
+            lease_token=first.lease_token,
+            checkpoint_key="source-acquired",
+            input_sha256=input_sha256,
+            idempotency_key=f"cee-job:{job.job_id}:acquisition:source-acquired",
+            output_json={"artifact_id": "artifact-1"},
+        )
+
+        retry = self.repository.fail_attempt(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-first-attempt",
+            lease_token=first.lease_token,
+            failure_code="TRANSIENT_SOURCE_ERROR",
+            failure_detail="temporary interruption after checkpoint",
+            retry_delay_seconds=0,
+        )
+        self.assertEqual(retry.state, "queued")
+        self.assertEqual(retry.progress_permille, 0)
+        self.assertIn("source-acquired", retry.checkpoint_json)
+
+        second = self.repository.claim_next(
+            worker_id="worker-second-attempt", lease_seconds=60
+        )
+        self.assertEqual(second.job_id, job.job_id)
+        self.assertEqual(second.attempt, 2)
+        self.assertEqual(second.progress_permille, 0)
+        self.assertIn("source-acquired", second.checkpoint_json)
+
+        resumed = self.repository.heartbeat(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-second-attempt",
+            lease_token=second.lease_token,
+            lease_seconds=60,
+            progress_permille=200,
+        )
+        self.assertEqual(resumed.progress_permille, 200)
+        self.assertIn("source-acquired", resumed.checkpoint_json)
 
     def test_retry_is_bounded_and_exposes_terminal_failure(self):
         job = self.create_job(max_attempts=2)
