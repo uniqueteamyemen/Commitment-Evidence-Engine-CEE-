@@ -363,35 +363,35 @@ os._exit(17)
         self.assertEqual(completed.state, "succeeded")
 
     def test_short_handler_finishes_before_automatic_heartbeat_threshold(self):
-        job = self.create_job()
+        self.create_job()
         registry = JobHandlerRegistry()
-        observations = {}
+
+        class CountingRepository:
+            def __init__(self, inner):
+                self.inner = inner
+                self.heartbeat_calls = 0
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+            def heartbeat(self, **kwargs):
+                self.heartbeat_calls += 1
+                return self.inner.heartbeat(**kwargs)
 
         def handler(context, payload):
-            before = self.repository.get_job(
-                tenant_id=self.tenant_id,
-                case_id=self.case_id,
-                job_id=job.job_id,
-            )
             time.sleep(0.02)
-            after = self.repository.get_job(
-                tenant_id=self.tenant_id,
-                case_id=self.case_id,
-                job_id=job.job_id,
-            )
-            observations["before_expiry"] = before.lease_expires_at
-            observations["after_expiry"] = after.lease_expires_at
 
         registry.register(JobStage.EXTRACTION, handler)
+        repository = CountingRepository(self.repository)
         worker = JobWorker(
-            self.repository,
+            repository,
             registry,
             worker_id="worker-short-handler",
-            lease_seconds=1,
-            heartbeat_interval_seconds=0.25,
+            lease_seconds=10,
+            heartbeat_interval_seconds=4.9,
         )
         self.assertTrue(worker.run_once())
-        self.assertEqual(observations["after_expiry"], observations["before_expiry"])
+        self.assertEqual(repository.heartbeat_calls, 0)
 
     def test_automatic_heartbeat_observes_running_job_cancellation(self):
         job = self.create_job()
