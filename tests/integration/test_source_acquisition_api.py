@@ -269,7 +269,11 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
                 )
             ).scalars().all()
         self.assertEqual(len(input_rows), 1)
-        self.assertEqual(input_rows[0].source_options_json, payload["options"])
+        expected_options = dict(payload["options"])
+        expected_options["max_requests_per_host"] = (
+            self.app.state.source_acquisition_service.default_max_requests_per_host
+        )
+        self.assertEqual(input_rows[0].source_options_json, expected_options)
 
         foreign_tenant = f"tenant-{uuid4().hex}"
         with self.session_factory() as session, session.begin():
@@ -605,7 +609,10 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             case_id=case_id,
             job_id=registration["job_id"],
         )
-        self.assertEqual(terminal_job.state, "blocked")
+        # The generic durable worker uses FAILED for permanent handler errors;
+        # the source input retains the more specific BLOCKED acquisition state.
+        self.assertEqual(terminal_job.state, "failed")
+        self.assertEqual(terminal_job.last_error_code, "HOST_REQUEST_LIMIT_REACHED")
         self.assertEqual(terminal_job.attempt, 2)
         self.assertEqual(fetcher.calls, [uri])
 
