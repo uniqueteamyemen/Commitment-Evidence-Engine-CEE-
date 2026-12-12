@@ -7,6 +7,7 @@ deduplication, and idempotency are owned by artifact product layers.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
@@ -92,6 +93,7 @@ def create_app(
     storage: ArtifactStorage | ArtifactStore,
     context_provider: Callable[[], RequestContext],
     max_upload_bytes: int = 25 * 1024 * 1024,
+    on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Create the API using explicit persistence, storage, and identity boundaries."""
     if max_upload_bytes <= 0:
@@ -105,10 +107,19 @@ def create_app(
         max_upload_bytes=max_upload_bytes,
     )
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        try:
+            yield
+        finally:
+            if on_shutdown is not None:
+                on_shutdown()
+
     app = FastAPI(
         title="Commitment Evidence Engine API",
         version="0.1.0",
         description="Tenant-scoped case and evidence-file intake API.",
+        lifespan=lifespan,
     )
     app.state.artifact_store = artifact_store
     app.state.artifact_repository = artifact_repository
@@ -355,13 +366,12 @@ def create_app_from_env() -> FastAPI:
             )
 
     storage_root = os.environ.get("CEE_ARTIFACT_ROOT", ".cee-data/artifacts")
-    app = create_app(
+    return create_app(
         session_factory=session_factory,
         storage=LocalFilesystemArtifactStorage(Path(storage_root)),
         context_provider=lambda: RequestContext(
             tenant_id=tenant_id,
             actor_id=actor_id,
         ),
+        on_shutdown=engine.dispose,
     )
-    app.add_event_handler("shutdown", engine.dispose)
-    return app
