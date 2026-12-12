@@ -87,7 +87,7 @@ PYTHONPATH=src python examples/minimal_assessment.py
 PYTHONPATH=src python examples/research_source_review.py
 ~~~
 
-The main baseline at commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d` passed **100 automated unit tests** and **19 MySQL/API integration tests**; the React/TypeScript production build also passed. The storage-write-failure acceptance test is being added on the current review branch, so the updated integration-test count must be taken from that branch's CI rather than inferred here. The MySQL workflow uses an ephemeral MySQL 8.4 service; it is not a deployed production database. The sample commitment example prints a deterministic assessment including primary_status and verdict_hash. Example data is synthetic, not a benchmark or customer verification result.
+The main baseline at commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d` passed **100 automated unit tests** and **19 MySQL/API integration tests**; the React/TypeScript production build also passed. PR #11 adds the service-level storage-write-failure test; its code commit `a66292f8902d3fa62551646988baacf56c690e50` passed **100 unit tests** and **20 MySQL/API integration tests** (MySQL workflow `48922484371`). PR #11's final documentation-only head is being rechecked. The MySQL workflow uses an ephemeral MySQL 8.4 service; it is not a deployed production database. The sample commitment example prints a deterministic assessment including primary_status and verdict_hash. Example data is synthetic, not a benchmark or customer verification result.
 
 ## Percentage semantics
 
