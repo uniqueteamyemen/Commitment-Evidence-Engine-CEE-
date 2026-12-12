@@ -551,7 +551,11 @@ def create_app(
         summary = {
             "total": len(results),
             "acquired": sum(
-                result["state"] == InputState.ACQUIRED.value
+                result["outcome"] == "acquired"
+                or (
+                    result["outcome"] == "replayed"
+                    and result["state"] == InputState.ACQUIRED.value
+                )
                 for result in results
             ),
             "rejected": sum(item == "rejected" for item in outcomes),

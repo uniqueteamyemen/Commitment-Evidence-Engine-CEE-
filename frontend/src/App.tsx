@@ -259,7 +259,6 @@ export default function App() {
               required
               multiple
               type="file"
-              accept=".csv,.xlsx,.json,.pdf,.docx,.txt,.html,.htm"
               onChange={(event) => setSelectedFiles(Array.from(event.target.files ?? []))}
               className="block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700"
             />
@@ -278,7 +277,7 @@ export default function App() {
             disabled={busy || !selectedCaseId || selectedFiles.length === 0}
             className="mt-auto rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? "Working…" : `Upload ${selectedFiles.length || ""} files`}
+            {busy ? "Working…" : selectedFiles.length === 1 ? "Upload 1 file" : `Upload ${selectedFiles.length} files`}
           </button>
         </form>
       </section>
