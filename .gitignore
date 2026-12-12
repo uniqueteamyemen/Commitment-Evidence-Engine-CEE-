@@ -12,3 +12,4 @@ build/
 dist/
 .coverage
 htmlcov/
+.cee-data/
