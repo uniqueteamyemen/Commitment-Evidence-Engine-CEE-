@@ -17,6 +17,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
+from ..jobs.repository import JobCaseNotFoundError, JobNotFoundError, PipelineJobRepository
+from ..runtime.contracts import JobStage
 from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
 from ..persistence.database import build_engine, build_session_factory
 from ..services.artifact_intake import (
@@ -80,6 +82,12 @@ class FileUploadResponse(BaseModel):
     sha256: str
     duplicate: bool = False
     idempotent_replay: bool = False
+
+class JobCreateRequest(BaseModel):
+    stage: JobStage
+    payload: dict[str, Any] = Field(default_factory=dict)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+
 
 
 def _case_response(row: Any) -> dict[str, Any]:
@@ -152,6 +160,7 @@ def create_app(
         store=store,
         max_upload_bytes=max_upload_bytes,
     )
+    job_repository = PipelineJobRepository(session_factory)
     def current_context() -> RequestContext:
         try:
             context = context_provider()
@@ -207,6 +216,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.artifact_service = service
+    app.state.job_repository = job_repository
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -366,6 +376,77 @@ def create_app(
             media_type=verified.artifact.media_type,
             headers=headers,
         )
+
+    @app.post("/cases/{case_id}/jobs", status_code=202)
+    def enqueue_job(
+        case_id: str,
+        request: JobCreateRequest,
+        context: RequestContext = Depends(current_context),
+    ) -> dict[str, Any]:
+        try:
+            job = job_repository.create_job(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                stage=request.stage,
+                payload=request.payload,
+                max_attempts=request.max_attempts,
+            )
+        except JobCaseNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="case not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return job.to_dict()
+
+    @app.get("/cases/{case_id}/jobs")
+    def list_jobs(
+        case_id: str,
+        limit: int = 100,
+        context: RequestContext = Depends(current_context),
+    ) -> list[dict[str, Any]]:
+        try:
+            return [
+                job.to_dict()
+                for job in job_repository.list_jobs(
+                    tenant_id=context.tenant_id,
+                    case_id=case_id,
+                    limit=limit,
+                )
+            ]
+        except JobCaseNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="case not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/cases/{case_id}/jobs/{job_id}")
+    def get_job(
+        case_id: str,
+        job_id: str,
+        context: RequestContext = Depends(current_context),
+    ) -> dict[str, Any]:
+        job = job_repository.get_job(
+            tenant_id=context.tenant_id,
+            case_id=case_id,
+            job_id=job_id,
+        )
+        if job is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        return job.to_dict()
+
+    @app.post("/cases/{case_id}/jobs/{job_id}/cancel")
+    def cancel_job(
+        case_id: str,
+        job_id: str,
+        context: RequestContext = Depends(current_context),
+    ) -> dict[str, Any]:
+        try:
+            job = job_repository.request_cancel(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                job_id=job_id,
+            )
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="job not found") from exc
+        return job.to_dict()
 
     return app
 
