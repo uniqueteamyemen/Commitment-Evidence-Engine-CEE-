@@ -105,6 +105,17 @@ Normalization identifier: `unicode-nfc-casefold-v1`.
 
 A criterion quote or scope term that yields no tokens is invalid input. A valid target with no matching source tokens produces `0.00%`. Missing source text or a missing locator means no measurement is available; it must not be converted into a zero. No percentage is translated into pass/fail or success/failure in v1.
 
+### Illustrative output
+
+For one selected source passage, the record may report:
+
+- Criterion quote coverage: `87.50%`
+- Scope term `budget`: `100.00%`
+- Scope term `deadline`: `0.00%`
+- Scope phrase `after review`: `100.00%`
+
+All four values are measurements. None is labelled pass, fail, success, or failure; no threshold is inferred. A missing scope term therefore remains a recorded `0.00%` measurement while the criterion-quote percentage remains independently reportable.
+
 These percentages are **not** semantic similarity, entailment, factual verification, or truth probabilities. A 100.00% textual coverage measurement can still coexist with a material difference in negation, dates, conditions, attribution, or surrounding context. The literal quote and source locator must remain available for review. V1 defines no pass/fail labels, success/failure outcome, acceptance threshold, or final commitment verdict.
 
 ## 6. Evidence and replay invariants
