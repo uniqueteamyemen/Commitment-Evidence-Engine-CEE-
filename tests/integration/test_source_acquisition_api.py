@@ -36,7 +36,9 @@ class FakeFetcher:
         self.responses = responses
         self.calls = []
 
-    def fetch(self, uri, *, max_bytes=None, allowed_domains=None):
+    def fetch(self, uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+        if request_hook is not None:
+            request_hook(uri)
         self.calls.append((uri, max_bytes, tuple(allowed_domains or ())))
         if uri not in self.responses:
             raise AssertionError(f"unexpected fetch: {uri}")
@@ -267,7 +269,11 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
                 )
             ).scalars().all()
         self.assertEqual(len(input_rows), 1)
-        self.assertEqual(input_rows[0].source_options_json, payload["options"])
+        expected_options = dict(payload["options"])
+        expected_options["max_requests_per_host"] = (
+            self.app.state.source_acquisition_service.default_max_requests_per_host
+        )
+        self.assertEqual(input_rows[0].source_options_json, expected_options)
 
         foreign_tenant = f"tenant-{uuid4().hex}"
         with self.session_factory() as session, session.begin():
@@ -327,12 +333,21 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
         )
         self.assertEqual(observations.status_code, 200, observations.text)
-        self.assertEqual(len(observations.json()), 1)
-        self.assertEqual(observations.json()[0]["source_kind"], "direct_url")
-        self.assertEqual(observations.json()[0]["outcome"], "acquired")
-        self.assertEqual(observations.json()[0]["byte_count"], len(body))
-        self.assertIsNone(observations.json()[0]["extracted_char_count"])
-        self.assertEqual(observations.json()[0]["details"]["artifact_id"], artifact_id)
+        request_rows = [
+            item for item in observations.json()
+            if item["source_kind"] == "http_request"
+        ]
+        capture_rows = [
+            item for item in observations.json()
+            if item["source_kind"] == "direct_url"
+        ]
+        self.assertEqual(len(request_rows), 1)
+        self.assertEqual(request_rows[0]["outcome"], "requested")
+        self.assertEqual(len(capture_rows), 1)
+        self.assertEqual(capture_rows[0]["outcome"], "acquired")
+        self.assertEqual(capture_rows[0]["byte_count"], len(body))
+        self.assertIsNone(capture_rows[0]["extracted_char_count"])
+        self.assertEqual(capture_rows[0]["details"]["artifact_id"], artifact_id)
 
     def test_sitemap_domain_root_discovers_pages_and_persists_parent_lineage(self):
         case_id = self.create_case()
@@ -407,9 +422,20 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertEqual(input_list.json()[0]["source_uri"], root)
         self.assertEqual(
             sorted(item["source_kind"] for item in rows),
-            ["discovered_page", "discovered_page", "robots", "sitemap_document", "sitemap_document"],
+            [
+                "discovered_page", "discovered_page", "http_request",
+                "http_request", "http_request", "http_request", "http_request",
+                "robots", "sitemap_document", "sitemap_document",
+            ],
         )
-        self.assertTrue(all(item["outcome"] == "acquired" for item in rows))
+        self.assertTrue(all(
+            item["outcome"] == "requested"
+            for item in rows if item["source_kind"] == "http_request"
+        ))
+        self.assertTrue(all(
+            item["outcome"] == "acquired"
+            for item in rows if item["source_kind"] != "http_request"
+        ))
         robots_observation = next(item for item in rows if item["source_kind"] == "robots")
         self.assertEqual(robots_observation["byte_count"], len(
             b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap-index.xml\n"
@@ -455,6 +481,268 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertTrue(all(item.parent_artifact_id == child_sitemap_id for item in page_artifacts))
         self.assertEqual(len(input_links), 4)
 
+    def test_sitemap_enforces_and_persists_per_host_request_limit(self):
+        case_id = self.create_case()
+        root = "https://example.test/"
+        robots_uri = "https://example.test/robots.txt"
+        sitemap_uri = "https://example.test/sitemap.xml"
+        page_a = "https://example.test/a.html"
+        page_b = "https://example.test/b.html"
+        sitemap_body = (
+            b'<?xml version="1.0"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/a.html</loc></url>"
+            b"<url><loc>https://example.test/b.html</loc></url>"
+            b"</urlset>"
+        )
+        registered = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "sitemap",
+                "source_uri": root,
+                "options": {
+                    "max_pages": 10,
+                    "max_sitemaps": 5,
+                    "max_requests_per_host": 3,
+                },
+            },
+        )
+        self.assertEqual(registered.status_code, 202, registered.text)
+        registration = registered.json()
+        fetcher = FakeFetcher({
+            robots_uri: self.resource(
+                robots_uri,
+                b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap.xml\n",
+                content_type="text/plain",
+            ),
+            sitemap_uri: self.resource(sitemap_uri, sitemap_body, content_type="application/xml"),
+            page_a: self.resource(page_a, b"<html>Page A</html>"),
+            page_b: self.resource(page_b, b"<html>Page B</html>"),
+        })
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        self.process_registered_input(case_id, registration)
+
+        self.assertEqual(
+            [call[0] for call in fetcher.calls],
+            [robots_uri, sitemap_uri, page_a],
+        )
+        source_row = self.app.state.source_repository.get_input(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            input_id=registration["input_id"],
+        )
+        self.assertEqual(
+            source_row.source_options_json["max_requests_per_host"], 3
+        )
+        details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(details.json()["state"], "partial")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        self.assertTrue(any(
+            item["failure_code"] == "HOST_REQUEST_LIMIT_REACHED"
+            and item["outcome"] == "blocked"
+            for item in observations
+        ))
+
+    def test_per_host_request_budget_survives_worker_retry(self):
+        case_id = self.create_case()
+        uri = "https://example.test/request-budget-retry"
+        registration_response = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "url",
+                "source_uri": uri,
+                "options": {"max_requests_per_host": 1},
+                "max_attempts": 2,
+            },
+        )
+        self.assertEqual(registration_response.status_code, 202, registration_response.text)
+        registration = registration_response.json()
+
+        class AlwaysUnavailableFetcher:
+            def __init__(self):
+                self.calls = []
+
+            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if request_hook is not None:
+                    request_hook(requested_uri)
+                self.calls.append(requested_uri)
+                return SourceAcquisitionApiIntegrationTests.resource(
+                    requested_uri, b"temporarily unavailable", status=503
+                )
+
+        fetcher = AlwaysUnavailableFetcher()
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        handlers = JobHandlerRegistry()
+        handlers.register(
+            JobStage.ACQUISITION,
+            self.app.state.source_acquisition_service.handle_job,
+        )
+        worker = JobWorker(
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
+            handlers,
+            worker_id=f"budget-worker-{uuid4().hex[:8]}",
+            lease_seconds=30,
+            retry_delay_seconds=0,
+            heartbeat_interval_seconds=5,
+        )
+
+        self.assertTrue(worker.run_once())
+        first_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(first_job.state, "queued")
+        self.assertEqual(fetcher.calls, [uri])
+
+        self.assertTrue(worker.run_once())
+        terminal_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        # The generic durable worker uses FAILED for permanent handler errors;
+        # the source input retains the more specific BLOCKED acquisition state.
+        self.assertEqual(terminal_job.state, "failed")
+        self.assertEqual(terminal_job.last_error_code, "HOST_REQUEST_LIMIT_REACHED")
+        self.assertEqual(terminal_job.attempt, 2)
+        self.assertEqual(fetcher.calls, [uri])
+
+        input_details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(input_details.json()["state"], "blocked")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        requests = [
+            item for item in observations
+            if item["source_kind"] == "http_request"
+        ]
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["outcome"], "requested")
+        self.assertTrue(any(
+            item["failure_code"] == "HOST_REQUEST_LIMIT_REACHED"
+            and item["outcome"] == "blocked"
+            for item in observations
+        ))
+
+    def test_sitemap_retry_resumes_without_refetching_completed_pages(self):
+        case_id = self.create_case()
+        root = "https://example.test/"
+        robots_uri = "https://example.test/robots.txt"
+        sitemap_uri = "https://example.test/sitemap.xml"
+        page_a = "https://example.test/a.html"
+        page_b = "https://example.test/b.html"
+        sitemap_body = (
+            b'<?xml version="1.0"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/a.html</loc></url>"
+            b"<url><loc>https://example.test/b.html</loc></url>"
+            b"</urlset>"
+        )
+        registered = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "sitemap",
+                "source_uri": root,
+                "max_attempts": 2,
+            },
+        )
+        self.assertEqual(registered.status_code, 202, registered.text)
+        registration = registered.json()
+
+        class FailOnceFetcher(FakeFetcher):
+            def __init__(self, responses):
+                super().__init__(responses)
+                self.fail_page_b_once = True
+
+            def fetch(self, uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if uri == page_b and self.fail_page_b_once:
+                    if request_hook is not None:
+                        request_hook(uri)
+                    self.calls.append((uri, max_bytes, tuple(allowed_domains or ())))
+                    self.fail_page_b_once = False
+                    raise RuntimeError("simulated worker interruption after page A")
+                return super().fetch(
+                    uri, max_bytes=max_bytes, allowed_domains=allowed_domains,
+                    request_hook=request_hook,
+                )
+
+        fetcher = FailOnceFetcher({
+            robots_uri: self.resource(
+                robots_uri,
+                b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap.xml\n",
+                content_type="text/plain",
+            ),
+            sitemap_uri: self.resource(sitemap_uri, sitemap_body, content_type="application/xml"),
+            page_a: self.resource(page_a, b"<html>Page A</html>"),
+            page_b: self.resource(page_b, b"<html>Page B</html>"),
+        })
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        handlers = JobHandlerRegistry()
+        handlers.register(
+            JobStage.ACQUISITION,
+            self.app.state.source_acquisition_service.handle_job,
+        )
+        worker = JobWorker(
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
+            handlers,
+            worker_id=f"resume-worker-{uuid4().hex[:8]}",
+            lease_seconds=30,
+            retry_delay_seconds=0,
+            heartbeat_interval_seconds=5,
+        )
+
+        self.assertTrue(worker.run_once())
+        queued_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(
+            queued_job.state, "queued",
+            f"last_error_code={queued_job.last_error_code}; last_error_detail={queued_job.last_error_detail}",
+        )
+
+        self.assertTrue(worker.run_once())
+        completed_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(completed_job.state, "succeeded")
+        self.assertEqual(completed_job.attempt, 2)
+        self.assertEqual(sum(call[0] == page_a for call in fetcher.calls), 1)
+        self.assertEqual(sum(call[0] == page_b for call in fetcher.calls), 2)
+        self.assertEqual(sum(call[0] == sitemap_uri for call in fetcher.calls), 1)
+        details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(details.json()["state"], "acquired")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        page_a_observations = [
+            item for item in observations
+            if item["source_kind"] == "discovered_page"
+            and item["requested_uri"] == page_a
+            and item["outcome"] == "acquired"
+        ]
+        self.assertEqual(len(page_a_observations), 1)
+
     def test_domain_root_does_not_guess_a_sitemap_location(self):
         case_id = self.create_case()
         root = "https://example.test/"
@@ -486,7 +774,7 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["source_kind"] for item in observations.json()],
-            ["robots", "sitemap_discovery"],
+            ["http_request", "robots", "sitemap_discovery"],
         )
         self.assertFalse(any(
             item["requested_uri"] == "https://example.test/sitemap.xml"
@@ -603,7 +891,9 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None):
+            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if request_hook is not None:
+                    request_hook(requested_uri)
                 self.calls.append(requested_uri)
                 if len(self.calls) == 1:
                     return SourceAcquisitionApiIntegrationTests.resource(
@@ -664,12 +954,19 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         observations = self.client.get(
             f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
         ).json()
+        source_outcomes = [
+            item for item in observations
+            if item["source_kind"] in {"source_request", "direct_url"}
+        ]
         self.assertEqual(
-            [item["outcome"] for item in observations],
+            [item["outcome"] for item in source_outcomes],
             ["unavailable", "acquired"],
         )
-        self.assertEqual(observations[0]["http_status"], 503)
-        self.assertEqual(observations[0]["byte_count"], len(b"temporarily unavailable"))
+        self.assertEqual(source_outcomes[0]["http_status"], 503)
+        self.assertEqual(source_outcomes[0]["byte_count"], len(b"temporarily unavailable"))
+        self.assertEqual(
+            sum(item["source_kind"] == "http_request" for item in observations), 2
+        )
 
     def test_failed_direct_source_is_not_silently_replaced(self):
         case_id = self.create_case()
@@ -695,9 +992,16 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         observations = self.client.get(
             f"/cases/{case_id}/inputs/{registered.json()['input_id']}/observations"
         )
-        self.assertEqual(len(observations.json()), 1)
-        self.assertEqual(observations.json()[0]["failure_code"], "SOURCE_UNAVAILABLE")
-        self.assertEqual(observations.json()[0]["outcome"], "unavailable")
+        source_failures = [
+            item for item in observations.json()
+            if item["source_kind"] == "source_request"
+        ]
+        self.assertEqual(len(source_failures), 1)
+        self.assertEqual(source_failures[0]["failure_code"], "SOURCE_UNAVAILABLE")
+        self.assertEqual(source_failures[0]["outcome"], "unavailable")
+        self.assertEqual(
+            sum(item["source_kind"] == "http_request" for item in observations.json()), 1
+        )
 
 
 if __name__ == "__main__":

@@ -183,6 +183,7 @@ class SafeHTTPFetcher:
         *,
         max_bytes: int | None = None,
         allowed_domains: list[str] | None = None,
+        request_hook: Callable[[str], None] | None = None,
     ) -> FetchedResource:
         limit = self.max_bytes if max_bytes is None else max_bytes
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
@@ -209,6 +210,8 @@ class SafeHTTPFetcher:
                     "UNSAFE_PORT",
                     f"Source port {port} is not enabled by the acquisition policy",
                 )
+            if request_hook is not None:
+                request_hook(current)
             addresses = resolve_public_addresses(host, port, resolver=self.resolver)
             response_data: tuple[int, dict[str, str], bytes, str | None] | None = None
             last_error: Exception | None = None
