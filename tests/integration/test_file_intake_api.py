@@ -157,6 +157,37 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(input_count, 2)
         self.assertEqual(link_count, 2)
 
+    def test_download_refuses_artifact_changed_after_upload(self):
+        case_id = self._create_case()
+        original_bytes = b"captured original file bytes"
+        uploaded = self._upload(
+            case_id, original_bytes, key="integrity-check-upload"
+        )
+        self.assertEqual(uploaded.status_code, 201, uploaded.text)
+        artifact_id = uploaded.json()["artifact_id"]
+
+        with self.session_factory() as session:
+            artifact = session.execute(
+                select(ArtifactRow).where(
+                    ArtifactRow.tenant_id == self.tenant_id,
+                    ArtifactRow.case_id == case_id,
+                    ArtifactRow.artifact_id == artifact_id,
+                )
+            ).scalar_one()
+
+        # Simulate storage corruption after the original digest was recorded.
+        stored_path = self.storage.root / artifact.storage_key
+        stored_path.write_bytes(b"tampered bytes after capture")
+
+        response = self.client.get(
+            f"/cases/{case_id}/artifacts/{artifact_id}/content"
+        )
+        self.assertEqual(response.status_code, 500, response.text)
+        self.assertEqual(
+            response.json()["detail"],
+            "stored artifact failed integrity verification",
+        )
+
     def test_idempotency_key_replays_same_upload_and_rejects_changed_bytes(self):
         case_id = self._create_case()
         first = self._upload(case_id, b"original bytes", key="stable-upload-key")
