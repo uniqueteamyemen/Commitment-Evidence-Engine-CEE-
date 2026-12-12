@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/cee-persistence.yml"
+      - "docs/PHASE_A_FILE_INTAKE_IMPLEMENTATION.md"
       - "alembic.ini"
       - "migrations/**"
       - "pyproject.toml"
@@ -30,6 +31,7 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_ROOT_HOST: "%"
           MYSQL_DATABASE: cee_test
           MYSQL_USER: cee_test
           MYSQL_PASSWORD: cee-test-password
