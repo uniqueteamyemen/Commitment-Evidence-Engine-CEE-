@@ -1,0 +1,33 @@
+name: CEE Frontend Verification
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cee-frontend.yml"
+      - "frontend/**"
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-build:
+    name: React and TypeScript production build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

@@ -14,7 +14,10 @@ backend = [
     "SQLAlchemy>=2.0,<3",
     "alembic>=1.13,<2",
     "PyMySQL>=1.1,<2",
+    "fastapi>=0.115,<1",
+    "python-multipart>=0.0.9,<1",
+    "uvicorn>=0.30,<1",
+    "httpx>=0.27,<1",
 ]
-
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,62 @@
+"""Atomic local-filesystem artifact storage adapter."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from typing import BinaryIO
+
+
+class StoragePathError(ValueError):
+    """Raised when a storage key escapes the configured storage root."""
+
+
+class LocalFilesystemArtifactStorage:
+    """Store artifacts below one configured root using atomic file replacement."""
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path_for(self, key: str) -> Path:
+        if not isinstance(key, str) or not key.strip():
+            raise StoragePathError("storage key must be a non-empty string")
+        candidate = (self.root / key).resolve()
+        if candidate == self.root or self.root not in candidate.parents:
+            raise StoragePathError("storage key must remain inside the configured root")
+        return candidate
+
+    def put(self, key: str, source: BinaryIO) -> None:
+        destination = self._path_for(key)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".cee-upload-", suffix=".tmp", dir=destination.parent
+        )
+        temporary_path = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as target:
+                shutil.copyfileobj(source, target, length=1024 * 1024)
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(temporary_path, destination)
+        except BaseException:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            finally:
+                raise
+
+    def open(self, key: str) -> BinaryIO:
+        return self._path_for(key).open("rb")
+
+    def delete(self, key: str) -> None:
+        path = self._path_for(key)
+        path.unlink(missing_ok=True)
+        parent = path.parent
+        while parent != self.root:
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
