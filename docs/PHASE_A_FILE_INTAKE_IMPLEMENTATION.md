@@ -1,6 +1,6 @@
 # Phase A — File Intake Product Implementation
 
-**Status:** implementation merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; the storage-write-failure proof and follow-up documentation verification checkpoint both passed in PR #11; Phase A remains OPEN / NOT CLOSED pending explicit closure authorization.
+**Status:** CLOSED on 2026-12-12 by explicit user authorization. PR #9 implementation and PR #11 storage-write-failure proof are merged into `main`; exact post-merge Kernel, MySQL/API, and Frontend workflows passed. The accepted scope and known boundaries are recorded below.
 
 ## Product architecture
 
@@ -70,7 +70,7 @@ The following exact-head and post-merge runs supersede the earlier test counts (
 - MySQL workflow `48919319988`: **19 integration tests passed**; the real commit-disconnect, process-restart, and hard-process-exit recovery tests all passed. Alembic parity and revision checks passed.
 - Frontend workflow `48919319850`: production build passed.
 
-These results verify the listed behaviors on the recorded commits. They do not close Phase A, establish production authentication, or claim an atomic transaction across MySQL and the filesystem. The execution-report checklist remains manually controlled and unchanged.
+These interim results documented the product slice before PR #11. The subsequent storage-write-failure test and explicit closure decision are recorded below; the results do not establish production authentication or an atomic transaction across MySQL and the filesystem.
 
 ## Final storage-write-failure acceptance proof — PR #11
 
@@ -95,7 +95,15 @@ The initial storage-write-failure evidence above is tied to the PR code commit. 
 
 This acceptance evidence is for the local-file-system, same-host development slice. It does not prove production authentication or tenant membership, remote/multi-host object storage, recovery after host/volume loss, backup/restore, or a distributed atomic transaction across MySQL and the filesystem. Orphan cleanup remains grace-period-based and eventual, with no per-object in-flight lease.
 
-**Phase A remains OPEN / NOT CLOSED.** Passing these tests is evidence for acceptance, not an implicit authorization to close the phase or mark the manually controlled execution checklist.
+**Phase A closure record — 2026-12-12:** the user explicitly authorized closure after PR #11 was merged and the post-merge Kernel, MySQL/API, and Frontend workflows passed. Closure applies to the local same-host file-intake slice and its documented acceptance boundaries; it does not assert production authentication, remote/multi-host storage, host-loss resilience, backups/restore, or distributed atomicity.
+
+### Post-merge verification and closure
+
+- Main merge commit: `789c67db9015a2bb1dc28a511c1ce310e024c03c`.
+- MySQL/API run [48924527469](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48924527469): success; 20 integration tests, including storage-write failure, hard-process-exit recovery, and Alembic parity.
+- Kernel run [48924527540](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48924527540): success; 100 tests.
+- Frontend run [48924527470](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48924527470): success; production build.
+- Phase A was explicitly closed by the user on 2026-12-12.
 
 ## Local development
 

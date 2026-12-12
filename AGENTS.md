@@ -45,7 +45,7 @@ Before changing code:
 
 ## 5. Phase A — file intake acceptance requirements
 
-**Current status as of 2026-12-12: IMPLEMENTED PRODUCT SLICE; ACCEPTANCE REVIEW IN PROGRESS; PHASE A remains OPEN / NOT CLOSED.** PR #9 delivered the layered file-intake implementation and its restart/failure-recovery evidence. PR #10 corrected the verification record. Do not treat either merge as automatic phase closure.
+**Current status as of 2026-12-12: PHASE A CLOSED by explicit user authorization.** PR #9 delivered the layered file-intake implementation, PR #10 corrected its verification record, and PR #11 added the storage-write-failure proof. Post-merge Kernel, MySQL/API, and Frontend workflows passed. The accepted local-development boundaries remain documented in `docs/CEE_PLATFORM_EXECUTION_REPORT_v2.md`.
 
 The current product implementation covers the five Phase A contracts:
 
@@ -74,7 +74,7 @@ Known boundaries (not Phase A local-slice failures, but not to be overstated):
 - The orphan reconciler has no per-object in-flight lease/lock. A live upload that remains unresolved longer than the configured grace period can overlap with reconciliation; this concurrency window has not been eliminated or tested.
 - Host/volume loss, multi-host storage behavior, backups, and restore are outside the current restart test.
 
-Phase A may be proposed for closure only after the storage-write-failure test passes on the current PR head, the final relevant CI runs are inspected, and the acceptance evidence is presented. Do not mark the execution-report checkboxes or close the phase without the user's explicit authorization. Do not begin Phase B until Phase A is explicitly closed, unless the user changes that sequence.
+Phase A was explicitly closed by the user on 2026-12-12 after PR #11 was merged and the post-merge evidence was inspected. The nine Phase A checklist items in `docs/CEE_PLATFORM_EXECUTION_REPORT_v2.md` are marked complete. Phase B is now authorized to proceed. Preserve the recorded local-storage, development-identity, eventual-cleanup, and non-atomic MySQL/filesystem boundaries; do not overstate them.
 
 ## 6. Test and CI discipline
 
@@ -111,4 +111,4 @@ Do not use words such as **complete**, **durable**, **secure**, **production-rea
 
 ## 9. Immediate outstanding work
 
-The technical Phase A acceptance checks now have passing evidence: the service-level storage-write-failure test passed in MySQL/API run `48922484371`; the follow-up documentation verification checkpoint passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests) on commit `c265eda4b574c7b12df049f18f23f43369fb5a12`. The React/TypeScript frontend build remains unchanged and passed on main in run `48921195193`. Present this evidence and the recorded local-storage/identity/concurrency limitations for the user's explicit Phase A closure decision. The execution checklist remains manually controlled. Do not start Phase B until Phase A is explicitly closed, unless the user changes the sequence.
+Phase A is closed. Implement Phase B — Durable Worker and Job Execution on top of the existing `pipeline_jobs` schema. First deliver atomic MySQL claims with lease fencing, heartbeat/progress, resumable idempotent checkpoints, retry/recovery, cooperative cancellation, failure reporting, and a runnable worker process. Do not add a separate queue broker without measured need.

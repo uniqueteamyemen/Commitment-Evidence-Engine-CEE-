@@ -32,7 +32,7 @@ The current baseline was checked against GitHub at `main` commit `789c67db9015a2
 | MySQL/API integration workflow | Run 48924527469 — success; 20 integration tests passed; Alembic check passed |
 | Frontend workflow | Run 48924527470 — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
-| Phase A status | Product implementation and required technical tests are merged and passing on main; formal acceptance/closure remains pending the user's explicit decision |
+| Phase A status | CLOSED on 2026-12-12 by explicit user authorization after post-merge Kernel, MySQL/API, and Frontend verification |
 
 PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, its verification record was corrected by PR #10, and PR #11 added the storage-write-failure integration test plus reconciled the implementation records.
 
@@ -131,7 +131,7 @@ The main sequencing change is intentional: **prove one real file can be uploaded
 
 **Implementation status:** The one-file product slice has been implemented in PR #9 and verified on main through PR #10's verification record. It includes the API, local storage adapter, Store/Repository/Service layers, MySQL metadata and links, exact-byte verified retrieval, same-case deduplication, idempotency, tenant-scoped product queries, and startup/periodic orphan reconciliation. A real API process restart test and hard-process-exit recovery test are present.
 
-**Formal phase status:** OPEN / NOT CLOSED pending the explicit acceptance decision. PR #11 is merged into `main` at `789c67db9015a2bb1dc28a511c1ce310e024c03c`. The storage-write-failure integration test passed after merge in MySQL/API workflow `48924527469` (**20 integration tests passed**); the post-merge Kernel workflow `48924527540` passed (**100 unit tests**), and Frontend workflow `48924527470` passed the React/TypeScript production build. The MySQL workflow also completed the Alembic check with no new upgrade operations detected. The acceptance limitations are listed below.
+**Formal phase status: CLOSED — 2026-12-12 (explicit user authorization).** The nine Phase A checklist items above are marked complete based on the merged product implementation and exact post-merge evidence. PR #11 is merged at `789c67db9015a2bb1dc28a511c1ce310e024c03c`. The storage-write-failure integration test passed after merge in MySQL/API workflow `48924527469` (**20 integration tests passed**); Kernel workflow `48924527540` passed (**100 unit tests**); Frontend workflow `48924527470` passed the React/TypeScript production build; and the MySQL workflow reported no new Alembic upgrade operations. Closure applies to the documented local same-host development slice and does not imply production identity, remote storage, host-loss recovery, backup/restore, or distributed atomicity.
 
 **Boundaries:** the current proof is local-filesystem/same-host and uses a trusted development RequestContext. There is no production identity provider, remote object-storage adapter, or distributed transaction across the filesystem and MySQL. Orphan cleanup is grace-period-based and eventual.
 
@@ -273,19 +273,19 @@ Existing kernel regression tests continue throughout. This sequence defers broad
 
 ## 9. Execution checklist
 
-All boxes are intentionally unchecked. The assistant will only mark a task complete after evidence exists and the user has explicitly authorized that update.
+Phase A's nine acceptance items are checked based on merged implementation and post-merge CI evidence. All remaining items stay unchecked until their own acceptance evidence and explicit authorization.
 
 ### A. First real file
 
-- [ ] Minimal case and input service for a development case.
-- [ ] Local filesystem artifact storage adapter.
-- [ ] Single-file upload endpoint.
-- [ ] Artifact metadata and SHA-256 persisted in MySQL.
-- [ ] Input-to-artifact relationship persisted.
-- [ ] Metadata and content retrieval endpoints.
-- [ ] Byte-for-byte, size, and hash round-trip test.
-- [ ] Failure, duplicate, and partial-write recovery tests.
-- [ ] Minimal web screen for one-file upload and retrieval.
+- [x] Minimal case and input service for a development case.
+- [x] Local filesystem artifact storage adapter.
+- [x] Single-file upload endpoint.
+- [x] Artifact metadata and SHA-256 persisted in MySQL.
+- [x] Input-to-artifact relationship persisted.
+- [x] Metadata and content retrieval endpoints.
+- [x] Byte-for-byte, size, and hash round-trip test.
+- [x] Failure, duplicate, and partial-write recovery tests.
+- [x] Minimal web screen for one-file upload and retrieval.
 
 ### B. Worker
 
@@ -342,11 +342,6 @@ All boxes are intentionally unchecked. The assistant will only mark a task compl
 
 ## 10. Immediate next implementation task
 
-Present the completed Phase A acceptance evidence for the user's explicit closure decision:
+**Phase A is closed. Proceed to Phase B — Durable Worker and Job Execution.**
 
-- PR #11 is merged into `main` at `789c67db9015a2bb1dc28a511c1ce310e024c03c`.
-- Post-merge MySQL/API run `48924527469` passed all 20 integration tests, including storage-write failure, and passed the Alembic check.
-- Post-merge Kernel run `48924527540` passed 100 tests; Frontend run `48924527470` passed the React/TypeScript production build.
-- Known boundaries remain: development-only trusted RequestContext, local same-host filesystem storage, eventual grace-period orphan cleanup, and no filesystem/MySQL distributed transaction.
-
-Keep the manually controlled checklist unchanged unless the user explicitly authorizes marking it. Do not start Phase B until Phase A is explicitly closed. Once closed, proceed to Phase B — Durable Worker and Job Execution. Do not start domain-specific workflows, the deferred governance/agent-control layer, or automated experiment campaigns ahead of the platform sequence.
+Implement the first database-backed worker increment using the existing `pipeline_jobs` table: atomic claims and lease fencing, progress and heartbeat updates, durable checkpoints, bounded retry and recovery, cooperative cancellation, explicit failure outcomes, and a runnable worker process. Keep the existing modular-monolith architecture. Do not add a queue broker unless measured throughput or concurrency demonstrates the need.
