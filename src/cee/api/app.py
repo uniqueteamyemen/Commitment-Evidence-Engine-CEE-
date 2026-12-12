@@ -329,8 +329,11 @@ def create_app(
                 )
 
             artifact_id = f"artifact-{uuid4().hex}"
+            tenant_storage_id = hashlib.sha256(
+                context.tenant_id.encode("utf-8")
+            ).hexdigest()
             storage_key = (
-                f"tenants/{context.tenant_id}/cases/{case_id}/artifacts/{artifact_id}"
+                f"tenants/{tenant_storage_id}/cases/{case_id}/artifacts/{artifact_id}"
             )
             spool.seek(0)
             storage.put(storage_key, spool)
@@ -472,6 +475,21 @@ def create_app(
                     ArtifactRow.artifact_id == artifact_id,
                 )
             ).scalar_one_or_none()
+            input_row = session.execute(
+                select(CaseInputRow)
+                .join(
+                    InputArtifactRow,
+                    (CaseInputRow.tenant_id == InputArtifactRow.tenant_id)
+                    & (CaseInputRow.case_id == InputArtifactRow.case_id)
+                    & (CaseInputRow.input_id == InputArtifactRow.input_id),
+                )
+                .where(
+                    InputArtifactRow.tenant_id == context.tenant_id,
+                    InputArtifactRow.case_id == case_id,
+                    InputArtifactRow.artifact_id == artifact_id,
+                )
+                .order_by(CaseInputRow.submitted_at, CaseInputRow.input_id)
+            ).scalars().first()
         if artifact is None:
             raise HTTPException(status_code=404, detail="artifact not found")
         try:
@@ -489,7 +507,11 @@ def create_app(
             finally:
                 source.close()
 
-        filename = quote("download")
+        filename = quote(
+            (input_row.original_name if input_row and input_row.original_name else "download")
+            .replace("\\r", "")
+            .replace("\\n", "")
+        )
         headers = {
             "Content-Length": str(artifact.byte_length),
             "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
