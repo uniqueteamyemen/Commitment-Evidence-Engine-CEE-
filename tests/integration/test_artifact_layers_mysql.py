@@ -57,6 +57,8 @@ class ArtifactLayersMySQLIntegrationTests(unittest.TestCase):
                     TenantRow(tenant_id=self.other_tenant_id, name="Other tenant", created_at=NOW),
                 ]
             )
+            # The MySQL foreign key requires the parent tenant rows to be inserted first.
+            session.flush()
             session.add(
                 CaseRow(
                     case_id=self.case_id,

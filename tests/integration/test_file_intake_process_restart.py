@@ -144,6 +144,8 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
                         created_at=now,
                     )
                 )
+                # Commit the referenced tenant row before inserting its case.
+                session.flush()
                 session.add(
                     CaseRow(
                         case_id=case_id,
