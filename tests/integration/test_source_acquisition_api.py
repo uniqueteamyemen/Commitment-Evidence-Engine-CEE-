@@ -51,6 +51,26 @@ class FakeFetcher:
         return result
 
 
+class ScopedJobRepository:
+    """Constrain the worker under test to its own tenant/case queue slice."""
+
+    def __init__(self, repository, *, tenant_id, case_id):
+        self.repository = repository
+        self.tenant_id = tenant_id
+        self.case_id = case_id
+
+    def claim_next(self, *, worker_id, lease_seconds=60):
+        return self.repository.claim_next(
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.repository, name)
+
+
 class FakeJobContext:
     def __init__(self, job, *, cancel_on_check=False):
         self.job = job
@@ -533,7 +553,11 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             self.app.state.source_acquisition_service.handle_job,
         )
         worker = JobWorker(
-            self.app.state.job_repository,
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
             handlers,
             worker_id=f"source-worker-{uuid4().hex[:8]}",
             lease_seconds=30,
@@ -597,7 +621,11 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             self.app.state.source_acquisition_service.handle_job,
         )
         worker = JobWorker(
-            self.app.state.job_repository,
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
             handlers,
             worker_id=f"retry-worker-{uuid4().hex[:8]}",
             lease_seconds=30,
