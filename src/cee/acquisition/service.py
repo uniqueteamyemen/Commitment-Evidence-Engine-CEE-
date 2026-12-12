@@ -431,19 +431,18 @@ class SourceAcquisitionService:
             kwargs["request_hook"] = request_hook
         return self.fetcher.fetch(uri, **kwargs)
 
-    @staticmethod
     def _request_guard(
-        limit: int, observations: list[SourceObservationRow]
+        self, *, tenant_id: str, case_id: str, input_id: str,
+        limit: int, observations: list[SourceObservationRow],
     ) -> Callable[[str], None]:
-        """Enforce a per-host request ceiling across this source's retries.
+        """Reserve and persist every outbound HTTP hop before connecting.
 
-        Successful/empty observations and HTTP responses are durable request
-        checkpoints. Redirect hops are counted from their recorded lineage.
+        The request ledger is durable across worker crashes. Legacy completed
+        observations are counted only when they have no corresponding request
+        reservation, avoiding double-counting after an upgrade.
         """
         counts: dict[str, int] = {}
-        request_kinds = {
-            "robots", "direct_url", "sitemap_document", "discovered_page"
-        }
+        reserved_uris: set[str] = set()
 
         def add(uri: str | None) -> None:
             if not isinstance(uri, str) or not uri:
@@ -454,19 +453,31 @@ class SourceAcquisitionService:
             counts[host] = counts.get(host, 0) + 1
 
         for observation in observations:
-            if observation.source_kind not in request_kinds:
+            if observation.source_kind == "http_request" and observation.outcome == "requested":
+                uri = observation.requested_uri
+                if isinstance(uri, str) and uri:
+                    reserved_uris.add(uri)
+                    add(uri)
+
+        legacy_kinds = {
+            "robots", "direct_url", "sitemap_document", "discovered_page"
+        }
+        for observation in observations:
+            if observation.source_kind not in legacy_kinds:
                 continue
             if (
                 observation.http_status is None
                 and observation.outcome not in {"acquired", "empty"}
             ):
                 continue
-            add(observation.requested_uri)
+            if observation.requested_uri not in reserved_uris:
+                add(observation.requested_uri)
             details = observation.observation_json or {}
             redirects = details.get("redirects", [])
             if isinstance(redirects, list):
                 for redirect_uri in redirects:
-                    add(redirect_uri)
+                    if redirect_uri not in reserved_uris:
+                        add(redirect_uri)
 
         def reserve(uri: str) -> None:
             host = (urlsplit(uri).hostname or "").lower().rstrip(".")
@@ -478,7 +489,17 @@ class SourceAcquisitionService:
                     "HOST_REQUEST_LIMIT_REACHED",
                     f"Per-host request limit ({limit}) reached for {host}",
                 )
+            # Persist before DNS resolution/socket activity. A crash after this
+            # point consumes the request budget rather than allowing a retry
+            # to exceed the configured per-host ceiling.
+            self.repository.record_observation(
+                tenant_id=tenant_id, case_id=case_id, input_id=input_id,
+                source_kind="http_request", requested_uri=uri, final_uri=None,
+                outcome="requested",
+                observation={"host": host, "ordinal": used + 1},
+            )
             counts[host] = used + 1
+            reserved_uris.add(uri)
 
         return reserve
 
@@ -636,7 +657,9 @@ class SourceAcquisitionService:
                 else InputState.ACQUIRED.value
             )
         request_hook = self._request_guard(
-            config["max_requests_per_host"], prior_observations
+            tenant_id=source.tenant_id, case_id=source.case_id,
+            input_id=source.input_id, limit=config["max_requests_per_host"],
+            observations=prior_observations,
         )
         resource = self._fetch(
             source_uri, allowed_domains=config["allowed_domains"],
@@ -746,8 +769,17 @@ class SourceAcquisitionService:
             and item.outcome in {"acquired", "empty"}
             and item.requested_uri
         }
+        completed_sitemaps = {
+            item.requested_uri: item
+            for item in prior_observations
+            if item.source_kind == "sitemap_document"
+            and item.outcome in {"acquired", "empty"}
+            and item.requested_uri
+        }
         request_hook = self._request_guard(
-            config["max_requests_per_host"], prior_observations
+            tenant_id=source.tenant_id, case_id=source.case_id,
+            input_id=source.input_id, limit=config["max_requests_per_host"],
+            observations=prior_observations,
         )
         robots_cache: dict[str, RobotsPolicy] = {}
         parsed_start = urlsplit(source_uri)
@@ -843,28 +875,59 @@ class SourceAcquisitionService:
                 blocked_resources += 1
                 continue
             try:
-                resource = self._fetch(
-                    sitemap_uri, allowed_domains=allowed_domains,
-                    max_bytes=config["max_resource_bytes"], request_hook=request_hook,
-                )
-                self._check_http_status(resource)
-                if not resource.body:
-                    self._capture(
+                checkpoint = completed_sitemaps.get(sitemap_uri)
+                if checkpoint is not None and checkpoint.outcome == "empty":
+                    empty_resources += 1
+                    continue
+                if checkpoint is not None:
+                    checkpoint_details = checkpoint.observation_json or {}
+                    checkpoint_artifact_id = checkpoint_details.get("artifact_id")
+                    if not isinstance(checkpoint_artifact_id, str) or not checkpoint_artifact_id:
+                        raise AcquisitionError(
+                            "CHECKPOINT_ARTIFACT_MISSING",
+                            "A completed Sitemap checkpoint has no artifact reference",
+                        )
+                    checkpoint_artifact = self.repository.get_artifact(
+                        tenant_id=source.tenant_id,
+                        case_id=source.case_id,
+                        artifact_id=checkpoint_artifact_id,
+                    )
+                    if checkpoint_artifact is None:
+                        raise AcquisitionError(
+                            "CHECKPOINT_ARTIFACT_MISSING",
+                            "A completed Sitemap checkpoint artifact is unavailable",
+                        )
+                    with self.store.open_verified(
+                        checkpoint_artifact.storage_key,
+                        expected_sha256=checkpoint_artifact.artifact_sha256,
+                        expected_byte_length=checkpoint_artifact.byte_length,
+                    ) as stored:
+                        sitemap_body = stored.read()
+                    document_kind, locations = parse_sitemap_document(sitemap_body)
+                    artifact_id = checkpoint_artifact.artifact_id
+                else:
+                    resource = self._fetch(
+                        sitemap_uri, allowed_domains=allowed_domains,
+                        max_bytes=config["max_resource_bytes"], request_hook=request_hook,
+                    )
+                    self._check_http_status(resource)
+                    if not resource.body:
+                        self._capture(
+                            source=source, resource=resource,
+                            source_kind="sitemap_document",
+                            parent_artifact_id=parent_artifact_id,
+                            source_locator={"depth": depth},
+                        )
+                        empty_resources += 1
+                        continue
+                    document_kind, locations = parse_sitemap_document(resource.body)
+                    artifact_id, _ = self._capture(
                         source=source, resource=resource,
                         source_kind="sitemap_document",
                         parent_artifact_id=parent_artifact_id,
-                        source_locator={"depth": depth},
+                        record_count=len(locations),
+                        source_locator={"depth": depth, "document_kind": document_kind},
                     )
-                    empty_resources += 1
-                    continue
-                document_kind, locations = parse_sitemap_document(resource.body)
-                artifact_id, _ = self._capture(
-                    source=source, resource=resource,
-                    source_kind="sitemap_document",
-                    parent_artifact_id=parent_artifact_id,
-                    record_count=len(locations),
-                    source_locator={"depth": depth, "document_kind": document_kind},
-                )
                 captured_sitemaps += 1
                 if document_kind == "index":
                     for child_uri in locations:

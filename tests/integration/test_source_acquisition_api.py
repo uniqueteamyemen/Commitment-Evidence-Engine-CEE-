@@ -329,12 +329,21 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
         )
         self.assertEqual(observations.status_code, 200, observations.text)
-        self.assertEqual(len(observations.json()), 1)
-        self.assertEqual(observations.json()[0]["source_kind"], "direct_url")
-        self.assertEqual(observations.json()[0]["outcome"], "acquired")
-        self.assertEqual(observations.json()[0]["byte_count"], len(body))
-        self.assertIsNone(observations.json()[0]["extracted_char_count"])
-        self.assertEqual(observations.json()[0]["details"]["artifact_id"], artifact_id)
+        request_rows = [
+            item for item in observations.json()
+            if item["source_kind"] == "http_request"
+        ]
+        capture_rows = [
+            item for item in observations.json()
+            if item["source_kind"] == "direct_url"
+        ]
+        self.assertEqual(len(request_rows), 1)
+        self.assertEqual(request_rows[0]["outcome"], "requested")
+        self.assertEqual(len(capture_rows), 1)
+        self.assertEqual(capture_rows[0]["outcome"], "acquired")
+        self.assertEqual(capture_rows[0]["byte_count"], len(body))
+        self.assertIsNone(capture_rows[0]["extracted_char_count"])
+        self.assertEqual(capture_rows[0]["details"]["artifact_id"], artifact_id)
 
     def test_sitemap_domain_root_discovers_pages_and_persists_parent_lineage(self):
         case_id = self.create_case()
@@ -409,9 +418,20 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertEqual(input_list.json()[0]["source_uri"], root)
         self.assertEqual(
             sorted(item["source_kind"] for item in rows),
-            ["discovered_page", "discovered_page", "robots", "sitemap_document", "sitemap_document"],
+            [
+                "discovered_page", "discovered_page", "http_request",
+                "http_request", "http_request", "http_request", "http_request",
+                "robots", "sitemap_document", "sitemap_document",
+            ],
         )
-        self.assertTrue(all(item["outcome"] == "acquired" for item in rows))
+        self.assertTrue(all(
+            item["outcome"] == "requested"
+            for item in rows if item["source_kind"] == "http_request"
+        ))
+        self.assertTrue(all(
+            item["outcome"] == "acquired"
+            for item in rows if item["source_kind"] != "http_request"
+        ))
         robots_observation = next(item for item in rows if item["source_kind"] == "robots")
         self.assertEqual(robots_observation["byte_count"], len(
             b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap-index.xml\n"
@@ -615,7 +635,7 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertEqual(completed_job.attempt, 2)
         self.assertEqual(sum(call[0] == page_a for call in fetcher.calls), 1)
         self.assertEqual(sum(call[0] == page_b for call in fetcher.calls), 2)
-        self.assertEqual(sum(call[0] == sitemap_uri for call in fetcher.calls), 2)
+        self.assertEqual(sum(call[0] == sitemap_uri for call in fetcher.calls), 1)
         details = self.client.get(
             f"/cases/{case_id}/inputs/{registration['input_id']}"
         )
@@ -662,7 +682,7 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["source_kind"] for item in observations.json()],
-            ["robots", "sitemap_discovery"],
+            ["http_request", "robots", "sitemap_discovery"],
         )
         self.assertFalse(any(
             item["requested_uri"] == "https://example.test/sitemap.xml"
@@ -842,12 +862,19 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         observations = self.client.get(
             f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
         ).json()
+        source_outcomes = [
+            item for item in observations
+            if item["source_kind"] in {"source_request", "direct_url"}
+        ]
         self.assertEqual(
-            [item["outcome"] for item in observations],
+            [item["outcome"] for item in source_outcomes],
             ["unavailable", "acquired"],
         )
-        self.assertEqual(observations[0]["http_status"], 503)
-        self.assertEqual(observations[0]["byte_count"], len(b"temporarily unavailable"))
+        self.assertEqual(source_outcomes[0]["http_status"], 503)
+        self.assertEqual(source_outcomes[0]["byte_count"], len(b"temporarily unavailable"))
+        self.assertEqual(
+            sum(item["source_kind"] == "http_request" for item in observations), 2
+        )
 
     def test_failed_direct_source_is_not_silently_replaced(self):
         case_id = self.create_case()
@@ -873,9 +900,16 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         observations = self.client.get(
             f"/cases/{case_id}/inputs/{registered.json()['input_id']}/observations"
         )
-        self.assertEqual(len(observations.json()), 1)
-        self.assertEqual(observations.json()[0]["failure_code"], "SOURCE_UNAVAILABLE")
-        self.assertEqual(observations.json()[0]["outcome"], "unavailable")
+        source_failures = [
+            item for item in observations.json()
+            if item["source_kind"] == "source_request"
+        ]
+        self.assertEqual(len(source_failures), 1)
+        self.assertEqual(source_failures[0]["failure_code"], "SOURCE_UNAVAILABLE")
+        self.assertEqual(source_failures[0]["outcome"], "unavailable")
+        self.assertEqual(
+            sum(item["source_kind"] == "http_request" for item in observations.json()), 1
+        )
 
 
 if __name__ == "__main__":

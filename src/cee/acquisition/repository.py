@@ -351,6 +351,19 @@ class SourceRepository:
                 )
             ).scalar_one_or_none()
 
+    def get_artifact(
+        self, *, tenant_id: str, case_id: str, artifact_id: str
+    ) -> ArtifactRow | None:
+        """Return one tenant- and case-scoped captured artifact."""
+        with self._session_factory() as session:
+            return session.execute(
+                select(ArtifactRow).where(
+                    ArtifactRow.tenant_id == tenant_id,
+                    ArtifactRow.case_id == case_id,
+                    ArtifactRow.artifact_id == artifact_id,
+                )
+            ).scalar_one_or_none()
+
     def persist_source_capture(
         self, *, tenant_id: str, case_id: str, input_id: str,
         artifact: ArtifactRow, observation: SourceObservationRow,
