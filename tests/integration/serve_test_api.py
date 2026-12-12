@@ -33,7 +33,8 @@ def main() -> None:
             actor_id=actor_id,
         ),
     )
-    app.add_event_handler("shutdown", engine.dispose)
+    # FastAPI's recent versions expose shutdown handlers on the router.
+    app.router.on_shutdown.append(engine.dispose)
     uvicorn.run(app, host=host, port=port, log_level="error", access_log=False)
 
 

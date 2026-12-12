@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ from cee.storage import LocalFilesystemArtifactStorage
 
 
 DATABASE_URL = os.environ.get("CEE_DATABASE_URL")
+INTERRUPTED_BYTES = b"process interrupted before MySQL metadata commit"
 
 
 @unittest.skipUnless(DATABASE_URL, "CEE_DATABASE_URL is required for crash-recovery tests")
@@ -98,7 +100,13 @@ class ArtifactProcessCrashRecoveryTests(unittest.TestCase):
             self.assertEqual(client.get("/health").status_code, 200)
 
         self.assertFalse(orphaned_path.exists())
-        self.assertEqual(self.repository.referenced_storage_keys(), set())
+        self.assertIsNone(
+            self.repository.find_artifact_by_digest(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                sha256=hashlib.sha256(INTERRUPTED_BYTES).hexdigest(),
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -399,5 +399,5 @@ def create_app_from_env() -> FastAPI:
             os.environ.get("CEE_ORPHAN_GRACE_PERIOD_SECONDS", "300")
         ),
     )
-    app.add_event_handler("shutdown", engine.dispose)
+    app.router.on_shutdown.append(engine.dispose)
     return app

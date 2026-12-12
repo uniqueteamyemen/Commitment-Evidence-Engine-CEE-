@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -44,8 +45,7 @@ class LocalFilesystemArtifactStorage:
                 os.fsync(target.fileno())
             os.replace(temporary_path, destination)
 
-            # Persist the directory entry as well as the file contents. This
-            # improves crash durability on filesystems that require directory fsync.
+            # Persist the directory entry as well as the file contents.
             directory_fd = os.open(destination.parent, os.O_RDONLY)
             try:
                 os.fsync(directory_fd)
@@ -72,19 +72,41 @@ class LocalFilesystemArtifactStorage:
             parent = parent.parent
 
     def iter_objects(self) -> Iterator[StoredObject]:
-        """Yield files under this root; never follow symlinks outside the root."""
-        for path in self.root.rglob("*"):
-            try:
-                if path.is_symlink() or not path.is_file():
+        """Yield files under this root without following symlinks.
+
+        Use os.walk with an ignored onerror callback because concurrent cleanup
+        can remove an empty directory after walk() has enumerated it.
+        """
+        def ignore_concurrent_walk_error(_: OSError) -> None:
+            return None
+
+        for directory, directory_names, file_names in os.walk(
+            self.root,
+            topdown=True,
+            followlinks=False,
+            onerror=ignore_concurrent_walk_error,
+        ):
+            directory_path = Path(directory)
+            directory_names[:] = [
+                name
+                for name in directory_names
+                if not (directory_path / name).is_symlink()
+            ]
+            for name in file_names:
+                path = directory_path / name
+                try:
+                    if path.is_symlink():
+                        continue
+                    metadata = path.stat()
+                    if not stat.S_ISREG(metadata.st_mode):
+                        continue
+                    resolved = path.resolve()
+                    if resolved == self.root or self.root not in resolved.parents:
+                        continue
+                except FileNotFoundError:
+                    # Concurrent cleanup may remove an entry during enumeration.
                     continue
-                resolved = path.resolve()
-                if resolved == self.root or self.root not in resolved.parents:
-                    continue
-                stat = resolved.stat()
-            except FileNotFoundError:
-                # Concurrent cleanup may remove an entry during the walk.
-                continue
-            yield StoredObject(
-                key=path.relative_to(self.root).as_posix(),
-                modified_at=stat.st_mtime,
-            )
+                yield StoredObject(
+                    key=path.relative_to(self.root).as_posix(),
+                    modified_at=metadata.st_mtime,
+                )
