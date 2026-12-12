@@ -43,6 +43,9 @@ jobs:
 
     env:
       CEE_DATABASE_URL: mysql+pymysql://cee_test:cee-test-password@127.0.0.1:3306/cee_test
+      # Separate privileged connection is used only to inject a real connection
+      # loss immediately before COMMIT in the transaction-failure integration test.
+      CEE_ADMIN_DATABASE_URL: mysql+pymysql://root:root-test-password@127.0.0.1:3306/cee_test
 
     steps:
       - name: Checkout
