@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-12  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified starting commit:** 13e073d29c91d0a01d36c2f1bacbbe67b8ca5b3f  
+**Verified current main commit:** 1ec3a534844c71d5a49e7a3e201156a5c4cffa5d  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -22,25 +22,25 @@ Every task box in this report is intentionally empty. The user may mark an item 
 
 ## 2. Verified repository baseline
 
-The following facts were checked against the repository and GitHub Actions at the starting commit above.
+The current baseline was checked against GitHub at `main` commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d`.
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PRs #1–#5 merged; no open PRs |
-| Main commit | 13e073d29c91d0a01d36c2f1bacbbe67b8ca5b3f |
-| Kernel workflow | Run 48898542843 — success |
-| MySQL workflow | Run 48898542831 — success |
-| Unit tests | 94 passed: 39 judge + 10 schema + 29 profile + 16 runtime-contract tests |
-| MySQL integration tests | 7 passed |
+| Pull requests | PR #7 and PRs #9–#10 merged; PR #6 remains open as a draft experiment only |
+| Main commit | `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d` |
+| Kernel workflow | Run 48921195213 — success; 100 tests passed |
+| MySQL/API integration workflow | Run 48921195219 — success; 19 integration tests passed |
+| Frontend workflow | Run 48921195193 — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
+| Phase A status | Product slice implemented; formal acceptance/closure remains open pending the final storage-write-failure test and explicit closure decision |
 
-### What the test counts do and do not prove
+PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, with its verification record corrected by PR #10.
 
-The 94 tests verify the current Python kernel, schema, profile behavior, and runtime data contracts. They do not mean that 94 platform features have been completed.
+### What the current evidence does and does not prove
 
-The seven MySQL tests verify migration creation and database-level constraints: tenant/case linkage, UTC timestamp round-trip, input idempotency, duplicate artifact digest handling, and references between evidence, artifacts, sources, manifests, and results. They do **not** exercise a running API, repository/service layer, file upload, file retrieval, or a worker processing a real job.
+The 100 unit tests verify the kernel, schema, profile behavior, runtime contracts, and local storage adapter. The 19 MySQL/API integration tests exercise the file-intake product path, including repository/service/store boundaries, exact-byte upload/download, deduplication, idempotency, tenant-scoped API behavior, real MySQL commit failure, application process restart, and hard-process-exit orphan recovery. The frontend workflow verifies a production build of the minimal case/file upload interface.
 
-No production database or deployed CEE application has been provisioned.
+These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. The current acceptance-review branch adds a dedicated service-level storage-write-failure test; its outcome must be reported from that branch's exact-head CI.
 
 ## 3. Corrections to earlier descriptions
 
@@ -59,11 +59,9 @@ The current workflow verifies the baseline dynamically but did not print a reada
 
 ### 3.2 Multi-tenancy
 
-The current persistence schema contains 11 relational tables, including tenants, cases, inputs, jobs, artifacts, source observations, evidence, review events, run manifests, and assessment results. Tenant identifiers and composite foreign keys are already present. The database integration suite includes a cross-tenant case/input linkage test. ADR 0001 records tenant-scoped persistence as part of the initial platform architecture.
+The persistence schema contains tenant identifiers and composite foreign keys. The current file-intake repository and service scope case, input, and artifact operations by the trusted tenant ID. The API integration test supplies separate trusted RequestContext values and verifies that the other tenant receives no case listing and 404 for foreign-case metadata, content, and upload operations.
 
-That is a database foundation, not a completed multi-tenant product. There is not yet a running identity/session system, tenant membership service, API authorization layer, or complete tenant context propagation through real requests and workers. The report therefore describes multi-tenancy as **partially represented in the schema**, not as a finished capability.
-
-The existing schema is retained for now. Completing user identity and access flows is normal platform work; it is not a prerequisite for the first local single-file storage proof.
+This is evidence for the current service/API boundary only. There is still no production identity/session provider, tenant-membership service, or production authentication middleware. The development factory injects a fixed tenant and actor; it is explicitly development-only. Do not describe the product as having production-ready multi-tenancy or authentication.
 
 ### 3.3 Archive and database language
 
@@ -80,24 +78,26 @@ The accurate description is "MySQL schema and migration integration tests passed
 | Runtime contracts | Case, input, job, and run-manifest contracts exist |
 | Persistence | SQLAlchemy models, Alembic migration, database factory, and MySQL CI exist |
 | Persistence tables | 11 tables are defined in the current schema |
-| File storage | No storage adapter is implemented |
-| File upload/download | No working upload or retrieval API exists |
-| Application services | No complete case/input/artifact CRUD service layer exists |
-| API | No running FastAPI application surface is implemented |
+| File storage | Local filesystem adapter implemented with atomic file replacement, fsync, object enumeration, and path containment checks |
+| File upload/download | Single-file upload, artifact metadata, and verified content download API implemented |
+| Artifact application layers | Store, MySQL repository, and intake service implemented as separate product modules |
+| File-intake safeguards | SHA-256/length verification, tenant/case scoping, case-level digest deduplication, idempotency, write/commit compensation, and orphan reconciliation implemented and integration-tested |
+| API | FastAPI case and file-intake surface implemented; request identity is injected through a trusted context |
 | Worker | Job schema/contracts exist; no durable worker process is implemented |
 | Acquisition | Input contracts exist; URL acquisition and Sitemap discovery/crawling are not implemented |
 | Extraction | PDF, DOCX, XLSX, CSV, HTML, TXT, JSON extraction adapters are not implemented |
 | Evidence workflow | No complete extraction-to-evidence registration and review service exists |
 | Profile execution | Registry/envelope foundation exists; no full durable case-to-run orchestrator exists |
 | Audit history | Review-event and run-manifest tables exist; a general platform activity/audit service does not |
-| Frontend | No integrated React application exists |
-| Operations | No production deployment or complete operational environment exists |
+| Frontend | Minimal React screen supports case creation and single-file upload/download; full workflow is not implemented |
+| Production identity | Authentication/session and tenant-membership services are not implemented |
+| Operations | No production deployment, remote object storage, or complete operational environment exists |
 
 ### Existing database tables
 
 The current migration defines: tenants, cases, case_inputs, pipeline_jobs, artifacts, input_artifacts, source_observations, evidence_records, review_events, run_manifests, and assessment_results.
 
-The presence of these tables should not be confused with completed service behavior. For example, a pipeline_jobs table is not a running worker, and an artifacts table is not a file storage adapter.
+The presence of these tables should not be confused with completed service behavior. For example, a pipeline_jobs table is not a running worker, and an artifacts table alone is not the storage adapter; the current file-intake service, repository, API, storage adapter, and integration tests provide the implemented one-file path.
 
 ## 5. Commitment truth-table test traceability
 
@@ -129,18 +129,13 @@ The main sequencing change is intentional: **prove one real file can be uploaded
 
 ### Phase A — First real file, end to end
 
-Start with the smallest useful path:
+**Implementation status:** The one-file product slice has been implemented in PR #9 and verified on main through PR #10's verification record. It includes the API, local storage adapter, Store/Repository/Service layers, MySQL metadata and links, exact-byte verified retrieval, same-case deduplication, idempotency, tenant-scoped product queries, and startup/periodic orphan reconciliation. A real API process restart test and hard-process-exit recovery test are present.
 
-1. Create or retrieve a case and register one file input using the existing persistence model.
-2. Implement a local filesystem artifact-storage adapter behind a small storage interface.
-3. Add one upload endpoint that streams a file to storage, computes SHA-256 and byte length, and persists artifact metadata plus the input/artifact link in MySQL.
-4. Add an artifact metadata endpoint and a content retrieval endpoint.
-5. Retrieve the file and verify that the bytes, byte length, and SHA-256 match the uploaded file.
-6. Exercise the complete path using the real MySQL integration database and a real temporary filesystem in tests.
+**Formal phase status:** OPEN / NOT CLOSED. PR #11 adds the remaining service-level storage-write-failure test. It passed on code commit `a66292f8902d3fa62551646988baacf56c690e50` in MySQL/API workflow `48922484371` (**20 integration tests passed**); Kernel workflow `48922484423` also passed (**100 unit tests**). The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed on its exact head: Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed). The acceptance limitations must still be presented before an explicit closure decision; any new PR commit requires a fresh exact-head check.
 
-This first vertical slice can use a simple development identity/context. A full account, role, membership, or agent-permission system is not needed to prove upload and retrieval.
+**Boundaries:** the current proof is local-filesystem/same-host and uses a trusted development RequestContext. There is no production identity provider, remote object-storage adapter, or distributed transaction across the filesystem and MySQL. Orphan cleanup is grace-period-based and eventual.
 
-**The durable worker is deliberately not part of Phase A.** The initial upload can run synchronously. The worker follows after the one-file save-and-retrieve path works.
+The durable worker remains outside Phase A. The initial upload path is synchronous; the worker follows only after Phase A is explicitly closed.
 
 ### Phase B — Durable worker and job execution
 
@@ -347,6 +342,11 @@ All boxes are intentionally unchecked. The assistant will only mark a task compl
 
 ## 10. Immediate next implementation task
 
-Implement Phase A only: one case, one registered file, upload to local storage, metadata persisted in MySQL, and successful retrieval with exact byte/hash verification.
+Present the completed Phase A acceptance evidence for the user's explicit closure decision:
 
-Do not build the durable worker first. Do not start accountant-specific or other domain-specific workflows. Do not start the governance/AGENTS.md layer or overnight experiment campaigns now. The first practical proof is one real file completing the storage round trip through the platform.
+- The service-level storage-write-failure test passed; see PR #11 and MySQL/API run `48922484371` (20 tests).
+- The follow-up documentation checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed).
+- The unchanged React/TypeScript frontend build passed on main in run `48921195193`.
+- Known boundaries remain: development-only trusted RequestContext, local same-host filesystem storage, eventual grace-period orphan cleanup, and no filesystem/MySQL distributed transaction.
+
+Keep the manually controlled checklist unchanged unless the user explicitly authorizes marking it. Do not start Phase B until Phase A is explicitly closed. Once closed, proceed to Phase B — Durable Worker and Job Execution. Do not start domain-specific workflows, the deferred governance/agent-control layer, or automated experiment campaigns ahead of the platform sequence.

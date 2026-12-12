@@ -1,6 +1,6 @@
 # Commitment Evidence Engine
 
-**Status:** v0.1 commitment kernel, experimental multi-profile contracts, and initial MySQL persistence schema; API, storage, worker, and frontend are still under construction  
+**Status:** v0.2 development platform slice: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/file-intake API, local artifact storage, MySQL artifact metadata, verified file retrieval, and a minimal React upload/download screen. Durable worker, multi-source acquisition, extraction, evidence review, full profile execution, and production identity remain under construction.  
 **Working name:** Commitment Evidence Engine (CEE)
 
 CEE is a deterministic evidence and assessment platform. It helps professionals and organizations reconcile claims with the records and evidence that support them, identify discrepancies and missing support, and preserve the source and calculation behind each result.
@@ -25,7 +25,7 @@ The implementation is checked in as ordinary Python files and is directly inspec
 
 - [src/cee/schema.py](src/cee/schema.py) — immutable domain records, validation, canonical serialization, and hashes.
 - [src/cee/judge.py](src/cee/judge.py) — pure deterministic C0/E/S/V assessment.
-- [src/cee/platform.py](src/cee/platform.py) — shared assessment envelope, profile registry, and source outcomes.
+- [src/cee/platform.py](src/cee/platform.py) — shared assessment envelope, profile registry, and source outcomes.\n- [src/cee/api/app.py](src/cee/api/app.py) — FastAPI case and file-intake transport boundary.\n- [src/cee/artifacts/](src/cee/artifacts/) and [src/cee/services/artifact_intake.py](src/cee/services/artifact_intake.py) — artifact integrity, tenant-scoped persistence, deduplication, and upload orchestration.\n- [src/cee/storage/local.py](src/cee/storage/local.py) — local filesystem artifact adapter.
 - [src/cee/profiles/](src/cee/profiles/) — commitment and experimental research adapters.
 - [tests/](tests/) — the executable regression suite.
 - [examples/](examples/) — commitment and research example runs.
@@ -87,7 +87,7 @@ PYTHONPATH=src python examples/minimal_assessment.py
 PYTHONPATH=src python examples/research_source_review.py
 ~~~
 
-The suite contains **94 automated unit tests** across judge, schema, profile, and runtime-contract tests. The separate MySQL workflow runs **7 database integration tests**. The sample commitment example prints a full deterministic assessment including primary_status and verdict_hash. Example data is synthetic; it is not a benchmark or a customer verification result.
+The main baseline at commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d` passed **100 automated unit tests** and **19 MySQL/API integration tests**; the React/TypeScript production build also passed. PR #11 adds the service-level storage-write-failure test; its code commit `a66292f8902d3fa62551646988baacf56c690e50` passed **100 unit tests** and **20 MySQL/API integration tests** (MySQL workflow `48922484371`). The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed **100 unit tests** (Kernel workflow `48922661932`) and **20 MySQL/API integration tests** (workflow `48922661956`). The MySQL workflow uses an ephemeral MySQL 8.4 service; it is not a deployed production database. The sample commitment example prints a deterministic assessment including primary_status and verdict_hash. Example data is synthetic, not a benchmark or customer verification result.
 
 ## Percentage semantics
 
@@ -95,4 +95,4 @@ A lexical coverage percentage is not a confidence probability or a truth score. 
 
 ## Release gate
 
-The prototype and experimental research profile are not ready for production or commercial use. Source ingestion, citation metadata checks, document parsing, dataset integrity, reproducible statistical reruns, method review, API/UI, tenant isolation, durable ledger, and independent adjudication remain future work. The v0.1 commitment truth table and each future domain profile require separate review. Obama-juncture remains frozen; only explicitly reviewed generic patterns may be reused.
+The current file-intake path is a development-only vertical slice, not a production release. Production authentication and tenant membership, remote object storage, multi-file and structured intake, URL/Sitemap acquisition, document parsing, extraction, evidence review, durable worker/job execution, complete profile orchestration, result export/replay, operational backup/restore, and independent adjudication remain future work. Tenant-scoped file API behavior is tested using an injected trusted RequestContext; this is not proof of a production identity provider. The research profile remains experimental, and each future domain profile requires separate review. Obama-juncture remains frozen; only explicitly reviewed generic patterns may be reused.

@@ -161,6 +161,49 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
 
         self.assertEqual(list(self.storage_adapter.iter_objects()), [])
 
+    def test_storage_write_failure_leaves_no_object_or_database_metadata(self):
+        content = b"storage write failure must not create database metadata"
+        digest = hashlib.sha256(content).hexdigest()
+        idempotency_key = f"storage-failure-{uuid4().hex}"
+
+        with patch.object(
+            self.storage_adapter,
+            "put",
+            side_effect=OSError("injected storage write failure"),
+        ):
+            with self.assertRaisesRegex(OSError, "injected storage write failure"):
+                self.service.upload_input(
+                    tenant_id=self.tenant_id,
+                    actor_id="storage-failure-test",
+                    case_id=self.case.case_id,
+                    source=io.BytesIO(content),
+                    original_name="storage-failure.bin",
+                    media_type="application/octet-stream",
+                    idempotency_key=idempotency_key,
+                )
+
+        self.assertEqual(
+            list(self.storage_adapter.iter_objects()),
+            [],
+            "a failed storage write left an artifact object behind",
+        )
+        self.assertIsNone(
+            self.repository.find_artifact_by_digest(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                sha256=digest,
+            ),
+            "artifact metadata was created even though storage failed",
+        )
+        self.assertIsNone(
+            self.repository.find_by_idempotency_key(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                idempotency_key=idempotency_key,
+            ),
+            "input/idempotency metadata was created even though storage failed",
+        )
+
     @unittest.skipUnless(
         ADMIN_DATABASE_URL,
         "CEE_ADMIN_DATABASE_URL is required to terminate a real MySQL connection",

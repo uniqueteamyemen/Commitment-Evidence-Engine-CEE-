@@ -45,24 +45,36 @@ Before changing code:
 
 ## 5. Phase A — file intake acceptance requirements
 
-**Current status as of 2026-12-12: OPEN — NOT CLOSED.** PR #7 is merged at `adeb0ea4c3343505d47765f7c073a624229137c1`, but that merge is not evidence that Phase A is complete.
+**Current status as of 2026-12-12: IMPLEMENTED PRODUCT SLICE; ACCEPTANCE REVIEW IN PROGRESS; PHASE A remains OPEN / NOT CLOSED.** PR #9 delivered the layered file-intake implementation and its restart/failure-recovery evidence. PR #10 corrected the verification record. Do not treat either merge as automatic phase closure.
 
-Phase A may be declared complete only after all five product contracts below are implemented and verified against production code:
+The current product implementation covers the five Phase A contracts:
 
-1. A real uploaded file is written to the configured persistent artifact store.
-2. Its SHA-256 fingerprint and byte length are persisted with the artifact metadata.
-3. Retrieval returns exactly the originally stored bytes; the retrieved length and digest are checked against the stored metadata before delivery.
-4. A different tenant cannot retrieve or link to that tenant's artifact through the product API and service boundaries.
-5. Duplicate submissions are handled deterministically: submission/input history is retained while identical bytes reuse one artifact rather than being stored and counted repeatedly within the defined deduplication scope.
+1. A real uploaded file is written through the configured local artifact-storage adapter under a server-generated tenant/case/artifact key.
+2. SHA-256 and byte length are persisted with artifact metadata in MySQL.
+3. Retrieval opens and verifies the stored object against the persisted digest and length before sending bytes.
+4. Repository, service, and API lookups are tenant- and case-scoped. The API tests prove denial when a different trusted RequestContext is supplied; this is not a production authentication or tenant-membership system.
+5. Duplicate submissions retain separate input rows and input/artifact links while reusing one same-case artifact. Idempotency-key replay and different-byte conflicts are tested.
 
-The following are also mandatory Phase A closure evidence, not optional follow-up assumptions:
+Required architecture and integration evidence is present in product code and tests:
 
-- **Restart durability test:** upload a file, stop the application process, start a fresh process using the same MySQL database and the same persistent artifact root, retrieve the artifact, and prove byte-for-byte equality plus matching length and SHA-256. A temporary directory deleted by test teardown is not a restart-durability proof.
-- **Layered product implementation:** storage/store, repository, and service responsibilities must be independently testable product code. The API is the transport boundary, not the place where all persistence and workflow orchestration logic is embedded. Implement the agreed artifact layer under `src/cee/artifacts/store.py` and `src/cee/artifacts/repository.py`, with a focused service layer coordinating the operations; keep naming consistent with the actual repository structure and explain any necessary deviation before implementing it.
-- **Direct layer tests:** tests must call the actual store, repository, and service implementation. Retain the existing API and MySQL integration tests; do not replace them with unit-only tests.
-- **Failure and recovery behavior:** verify cleanup/consistency for storage-write failure, database-commit failure, and process interruption between file write and metadata commit. Do not claim atomicity across filesystem and MySQL unless the implementation actually provides it.
+- Layered implementation: `src/cee/artifacts/store.py`, `src/cee/artifacts/repository.py`, `src/cee/services/artifact_intake.py`, `src/cee/storage/local.py`, and transport-only `src/cee/api/app.py`.
+- Direct layer integration tests call the real store, repository, and service.
+- API/MySQL tests cover exact-byte retrieval, length/digest metadata, corruption rejection, duplicate reuse, idempotency, and cross-tenant denial.
+- A real API process-restart test starts a fresh process against the same MySQL database and artifact root and checks exact bytes, length, and SHA-256.
+- A hard-process-exit test interrupts after the file write but before metadata commit; startup reconciliation removes the stale orphan.
+- A real MySQL connection-loss test kills the transaction connection after flush and before COMMIT, then checks rollback and storage compensation.
 
-The existing PR #6 remains an experiment/proof. Do not rewrite it or treat its passing result as product implementation. PR #7 is the product implementation path, but it does not by itself satisfy the restart and layered-architecture closure requirements above.
+The service-level storage-write-failure integration test passed on PR #11 code commit `a66292f8902d3fa62551646988baacf56c690e50`, in MySQL/API workflow run `48922484371` (20 integration tests passed). It demonstrates that a failed storage write leaves no object, artifact metadata, input row, or idempotency record. The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed Kernel run `48922661932` (100 unit tests) and MySQL/API run `48922661956` (20 integration tests, Alembic checks passed). Any later commit must be rechecked on its exact head.
+
+Known boundaries (not Phase A local-slice failures, but not to be overstated):
+
+- Production authentication/session and tenant-membership services are not implemented. Tenant identity is injected through trusted `RequestContext`; the development factory is development-only.
+- The selected adapter is local filesystem storage. No remote/object-storage provider has been selected or verified.
+- Filesystem and MySQL do not participate in one distributed atomic transaction. Python-level compensation and grace-period orphan reconciliation are implemented; cleanup is eventual.
+- The orphan reconciler has no per-object in-flight lease/lock. A live upload that remains unresolved longer than the configured grace period can overlap with reconciliation; this concurrency window has not been eliminated or tested.
+- Host/volume loss, multi-host storage behavior, backups, and restore are outside the current restart test.
+
+Phase A may be proposed for closure only after the storage-write-failure test passes on the current PR head, the final relevant CI runs are inspected, and the acceptance evidence is presented. Do not mark the execution-report checkboxes or close the phase without the user's explicit authorization. Do not begin Phase B until Phase A is explicitly closed, unless the user changes that sequence.
 
 ## 6. Test and CI discipline
 
@@ -99,4 +111,4 @@ Do not use words such as **complete**, **durable**, **secure**, **production-rea
 
 ## 9. Immediate outstanding work
 
-The first implementation task after this instruction file is to complete the missing Phase A layered implementation and restart-durability proof described in Section 5. Do not start Phase B until the Phase A closure evidence has actually been produced, unless the user explicitly changes the sequence.
+The technical Phase A acceptance checks now have passing evidence: the service-level storage-write-failure test passed in MySQL/API run `48922484371`; the follow-up documentation verification checkpoint passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests) on commit `c265eda4b574c7b12df049f18f23f43369fb5a12`. The React/TypeScript frontend build remains unchanged and passed on main in run `48921195193`. Present this evidence and the recorded local-storage/identity/concurrency limitations for the user's explicit Phase A closure decision. The execution checklist remains manually controlled. Do not start Phase B until Phase A is explicitly closed, unless the user changes the sequence.
