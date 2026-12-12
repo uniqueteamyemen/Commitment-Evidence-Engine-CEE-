@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from uuid import uuid4
 
@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from cee.api import RequestContext, create_app
 from cee.artifacts.repository import ArtifactRepository
 from cee.persistence.database import build_engine, build_session_factory
-from cee.services.artifact_intake import ArtifactIntakeService
 from cee.storage import LocalFilesystemArtifactStorage
 
 
@@ -37,11 +36,14 @@ class ArtifactProcessCrashRecoveryTests(unittest.TestCase):
             profile_version="0.1",
             case_id=f"case-{uuid4().hex}",
         )
-        self.storage_dir = tempfile.TemporaryDirectory(prefix="cee-crash-recovery-")
+        self.storage_root = (
+            Path.cwd() / ".cee-test-artifacts" / f"crash-{uuid4().hex}"
+        )
+        self.storage_root.mkdir(parents=True, exist_ok=False)
 
     def tearDown(self):
         self.engine.dispose()
-        self.storage_dir.cleanup()
+        shutil.rmtree(self.storage_root, ignore_errors=True)
 
     def test_hard_process_exit_after_store_write_is_reconciled_on_app_restart(self):
         root = Path(__file__).resolve().parents[2]
@@ -53,7 +55,7 @@ class ArtifactProcessCrashRecoveryTests(unittest.TestCase):
                 "CEE_RESTART_TENANT_ID": self.tenant_id,
                 "CEE_RESTART_ACTOR_ID": self.actor_id,
                 "CEE_RESTART_CASE_ID": self.case.case_id,
-                "CEE_ARTIFACT_ROOT": self.storage_dir.name,
+                "CEE_ARTIFACT_ROOT": str(self.storage_root),
                 "PYTHONPATH": os.pathsep.join(
                     [str(root / "src"), environment.get("PYTHONPATH", "")]
                 ),
@@ -75,14 +77,14 @@ class ArtifactProcessCrashRecoveryTests(unittest.TestCase):
             f"stdout={interrupted.stdout}\nstderr={interrupted.stderr}",
         )
 
-        storage_adapter = LocalFilesystemArtifactStorage(self.storage_dir.name)
+        storage_adapter = LocalFilesystemArtifactStorage(self.storage_root)
         orphaned_objects = list(storage_adapter.iter_objects())
         self.assertEqual(len(orphaned_objects), 1)
         orphaned_path = storage_adapter.root / orphaned_objects[0].key
         self.assertTrue(orphaned_path.exists())
 
         # A newly constructed API application, using the same MySQL database
-        # and artifact root, executes its startup reconciliation before serving.
+        # and durable artifact root, executes its startup reconciliation first.
         app = create_app(
             session_factory=self.session_factory,
             storage=storage_adapter,

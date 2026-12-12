@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -13,10 +14,8 @@ from uuid import uuid4
 
 import httpx
 
-from cee.persistence.database import build_engine, build_session_factory
 from cee.artifacts.repository import ArtifactRepository
-from cee.persistence.models import TenantRow
-from datetime import datetime, timezone
+from cee.persistence.database import build_engine, build_session_factory
 
 
 DATABASE_URL = os.environ.get("CEE_DATABASE_URL")
@@ -35,7 +34,13 @@ class ApiProcessRestartIntegrationTests(unittest.TestCase):
             )
         finally:
             engine.dispose()
-        self.storage_dir = tempfile.TemporaryDirectory(prefix="cee-process-restart-")
+
+        # A stable on-disk workspace path is shared by both independent API
+        # processes. It is not a TemporaryDirectory owned by either process.
+        self.storage_root = (
+            Path.cwd() / ".cee-test-artifacts" / f"restart-{uuid4().hex}"
+        )
+        self.storage_root.mkdir(parents=True, exist_ok=False)
         self.processes: list[tuple[subprocess.Popen, object]] = []
 
     def tearDown(self):
@@ -48,7 +53,9 @@ class ApiProcessRestartIntegrationTests(unittest.TestCase):
                     process.kill()
                     process.wait(timeout=10)
             log_file.close()
-        self.storage_dir.cleanup()
+        # Remove the persistent test root only after all child processes have
+        # stopped and the fresh process has completed byte/digest assertions.
+        shutil.rmtree(self.storage_root, ignore_errors=True)
 
     def _free_port(self) -> int:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -66,7 +73,7 @@ class ApiProcessRestartIntegrationTests(unittest.TestCase):
                 "CEE_DATABASE_URL": DATABASE_URL,
                 "CEE_RESTART_TENANT_ID": self.tenant_id,
                 "CEE_RESTART_ACTOR_ID": self.actor_id,
-                "CEE_ARTIFACT_ROOT": self.storage_dir.name,
+                "CEE_ARTIFACT_ROOT": str(self.storage_root),
                 "CEE_RESTART_PORT": str(port),
                 "PYTHONPATH": os.pathsep.join(
                     [str(repository_root / "src"), environment.get("PYTHONPATH", "")]
@@ -110,7 +117,7 @@ class ApiProcessRestartIntegrationTests(unittest.TestCase):
     def test_uploaded_file_survives_a_real_api_process_restart(self):
         expected = (
             b"CEE restart durability proof\x00"
-            b"same MySQL metadata, same artifact root, new API process"
+            b"same MySQL metadata, same persistent artifact root, new API process"
         )
         process_one, base_one = self._start_api_process()
         with httpx.Client(timeout=10.0) as client:
