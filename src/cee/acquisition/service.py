@@ -222,7 +222,7 @@ class SourceAcquisitionService:
                 tenant_id=job.tenant_id, case_id=job.case_id, input_id=input_id,
                 source_kind="source_request", requested_uri=source.source_uri,
                 code=exc.code, detail=str(exc), retryable=exc.retryable,
-                http_status=exc.status_code,
+                http_status=exc.status_code, byte_count=exc.byte_count,
             )
             blocked_codes = {
                 "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT",
@@ -298,6 +298,7 @@ class SourceAcquisitionService:
         self, *, tenant_id: str, case_id: str, input_id: str,
         source_kind: str, requested_uri: str | None, code: str,
         detail: str, retryable: bool, http_status: int | None = None,
+        byte_count: int | None = None,
     ) -> None:
         if code in {
             "ROBOTS_DENIED", "ROBOTS_DISALLOWED", "UNSAFE_DESTINATION",
@@ -315,7 +316,8 @@ class SourceAcquisitionService:
         self.repository.record_observation(
             tenant_id=tenant_id, case_id=case_id, input_id=input_id,
             source_kind=source_kind, requested_uri=requested_uri, final_uri=None,
-            outcome=outcome, http_status=http_status, failure_code=code,
+            outcome=outcome, http_status=http_status, byte_count=byte_count,
+            failure_code=code,
             observation={"detail": detail[:1000], "retryable": retryable},
         )
 
@@ -501,18 +503,21 @@ class SourceAcquisitionService:
                 "SOURCE_BLOCKED",
                 f"Source access was blocked by HTTP {resource.status_code}",
                 status_code=resource.status_code,
+                byte_count=len(resource.body),
             )
         if resource.status_code in {404, 410}:
             raise AcquisitionError(
                 "SOURCE_UNAVAILABLE",
                 f"Source returned HTTP {resource.status_code}",
                 status_code=resource.status_code,
+                byte_count=len(resource.body),
             )
         raise AcquisitionError(
             "SOURCE_HTTP_ERROR",
             f"Source returned HTTP {resource.status_code}",
             retryable=resource.status_code in {408, 425, 429, 500, 502, 503, 504},
             status_code=resource.status_code,
+            byte_count=len(resource.body),
         )
 
     def _acquire_direct_url(
@@ -564,13 +569,15 @@ class SourceAcquisitionService:
                 input_id=source.input_id, source_kind="robots",
                 requested_uri=robots_url, final_uri=resource.final_url,
                 outcome="unavailable" if code == "ROBOTS_UNAVAILABLE" else "blocked",
-                http_status=resource.status_code, failure_code=code,
+                http_status=resource.status_code, byte_count=len(resource.body),
+                failure_code=code,
                 observation={"detail": f"robots.txt returned HTTP {resource.status_code}"},
             )
             raise AcquisitionError(
                 code, f"robots.txt returned HTTP {resource.status_code}",
                 retryable=resource.status_code in {408, 425, 429, 500, 502, 503, 504},
                 status_code=resource.status_code,
+                byte_count=len(resource.body),
             )
         self.repository.record_observation(
             tenant_id=source.tenant_id, case_id=source.case_id,
@@ -762,6 +769,7 @@ class SourceAcquisitionService:
                     input_id=source.input_id, source_kind="sitemap_document",
                     requested_uri=sitemap_uri, code=exc.code, detail=str(exc),
                     retryable=exc.retryable, http_status=exc.status_code,
+                    byte_count=exc.byte_count,
                 )
                 if exc.retryable and captured_sitemaps == 0:
                     raise
@@ -871,6 +879,7 @@ class SourceAcquisitionService:
                     input_id=source.input_id, source_kind="discovered_page",
                     requested_uri=page_uri, code=exc.code, detail=str(exc),
                     retryable=exc.retryable, http_status=exc.status_code,
+                    byte_count=exc.byte_count,
                 )
                 failed_resources += 1
                 if exc.code in {

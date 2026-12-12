@@ -21,11 +21,13 @@ class AcquisitionError(RuntimeError):
         *,
         retryable: bool = False,
         status_code: int | None = None,
+        byte_count: int | None = None,
     ) -> None:
         super().__init__(detail)
         self.code = code[:160]
         self.retryable = retryable
         self.status_code = status_code
+        self.byte_count = byte_count
 
 
 @dataclass(frozen=True)
