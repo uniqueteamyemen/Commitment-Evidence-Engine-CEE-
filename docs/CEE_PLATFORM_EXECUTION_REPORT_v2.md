@@ -83,7 +83,7 @@ The accurate description is "MySQL schema and migration integration tests passed
 | Artifact application layers | Store, MySQL repository, and intake service implemented as separate product modules |
 | File-intake safeguards | SHA-256/length verification, tenant/case scoping, case-level digest deduplication, idempotency, write/commit compensation, and orphan reconciliation implemented and integration-tested |
 | API | FastAPI case and file-intake surface implemented; request identity is injected through a trusted context |
-| Worker | Job schema/contracts exist; no durable worker process is implemented |
+| Worker | Database-backed worker implemented: `cee-worker` CLI, explicit handler registry, atomic MySQL claims, lease fencing/renewal, progress, checkpoints, retry/recovery, cancellation, and failure reporting; PRs #12 and #14 merged |
 | Acquisition | Input contracts exist; URL acquisition and Sitemap discovery/crawling are not implemented |
 | Extraction | PDF, DOCX, XLSX, CSV, HTML, TXT, JSON extraction adapters are not implemented |
 | Evidence workflow | No complete extraction-to-evidence registration and review service exists |
@@ -97,7 +97,7 @@ The accurate description is "MySQL schema and migration integration tests passed
 
 The current migration defines: tenants, cases, case_inputs, pipeline_jobs, artifacts, input_artifacts, source_observations, evidence_records, review_events, run_manifests, and assessment_results.
 
-The presence of these tables should not be confused with completed service behavior. For example, a pipeline_jobs table is not a running worker, and an artifacts table alone is not the storage adapter; the current file-intake service, repository, API, storage adapter, and integration tests provide the implemented one-file path.
+The presence of these tables should not be confused with completed service behavior. The `pipeline_jobs` table is now backed by the runnable worker implementation in `src/cee/jobs/worker.py` and the `cee-worker` CLI in `src/cee/worker.py`; the artifact path is backed by the file-intake service, repository, API, storage adapter, and integration tests.
 
 ## 5. Commitment truth-table test traceability
 
@@ -139,15 +139,15 @@ The durable worker remains outside Phase A. The initial upload path is synchrono
 
 ### Phase B — Durable worker and job execution
 
-After Phase A, implement the existing database-backed job model as a runnable worker:
+**Formal phase status: CLOSED — 2026-12-12.** The database-backed worker is implemented and merged in PR #12 (`fc03e387a9f19fba0bbf7a3f4d1c2cfe898bbc0b`); the recovery edge-case fixes are merged in PR #14 (`9225b93e6a9bf3668bbbfbfdbec46dbeb701b054`).
 
-- atomic job claim and lease handling;
-- progress updates and stage checkpoints;
-- retry and recovery after process interruption;
-- idempotent stage execution;
-- cancellation and clear failure outcomes.
+The implementation includes the `cee-worker` command, explicit stage-handler registration, atomic MySQL claims with `FOR UPDATE SKIP LOCKED`, per-claim lease fencing, automatic lease renewal, progress and heartbeat updates, durable checkpoints with stable downstream idempotency keys, bounded retry/recovery, cooperative cancellation, and explicit failure reporting. PR #14 additionally fixed terminalization batching beyond 100 expired jobs and attempt-local progress resets while preserving checkpoints.
 
-Keep the first implementation simple and measured. Add a separate queue broker only if actual throughput or concurrency demonstrates the need.
+**Post-merge evidence on main commit `9225b93e6a9bf3668bbbfbfdbec46dbeb701b054`:** Kernel run `48937493557` passed (100 unit tests); MySQL/API run `48937493533` passed (34 integration tests, including worker claim/recovery, checkpoint, retry, cancellation, and automatic lease-renewal coverage); Frontend run `48937493539` passed the React/TypeScript production build. The MySQL workflow applied migration `0002_pipeline_job_runtime`; `alembic check` reported no new upgrade operations. PR #14's exact-head runs also passed: Kernel `48936871137` and MySQL/API `48936871167`.
+
+**Acceptance:** all four Phase B worker checklist items below are satisfied by merged product code and the cited tests.
+
+**Boundaries:** execution is at-least-once across external side effects, not exactly-once. Handlers must pass the stable idempotency key to downstream systems that support it. Cancellation is cooperative for running handlers. CPU-bound handlers may limit thread-based lease renewal through Python's GIL; isolate CPU-bound extraction work or validate lease margins before enabling such handlers. No acquisition, PDF, DOCX, or other source-format handler is included in Phase B; those belong to later phases. The CLI requires an explicit `CEE_JOB_HANDLERS_MODULE` registration module and does not install implicit handlers. No separate queue broker was introduced.
 
 ### Phase C — Full input and source acquisition
 
@@ -289,10 +289,10 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 
 ### B. Worker
 
-- [ ] Runnable database-backed worker process.
-- [ ] Atomic claim, leases, and recovery.
-- [ ] Retry, idempotency, and checkpoints.
-- [ ] Progress, cancellation, and failure reporting.
+- [x] Runnable database-backed worker process (`cee-worker` CLI and `JobWorker`).
+- [x] Atomic claim, leases, and recovery (including lease fencing and expired-job batching).
+- [x] Retry, idempotency, and checkpoints (bounded retries, stable idempotency keys, replay, and recovery).
+- [x] Progress, cancellation, and failure reporting (heartbeat, automatic renewal, attempt-local progress, cooperative cancellation, terminal failure).
 
 ### C. Inputs and acquisition
 
@@ -342,6 +342,6 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 
 ## 10. Immediate next implementation task
 
-**Phase A is closed. Proceed to Phase B — Durable Worker and Job Execution.**
+**Phases A and B are closed. Proceed to Phase C — Full Input and Source Acquisition.**
 
-Implement the first database-backed worker increment using the existing `pipeline_jobs` table: atomic claims and lease fencing, progress and heartbeat updates, durable checkpoints, bounded retry and recovery, cooperative cancellation, explicit failure outcomes, and a runnable worker process. Keep the existing modular-monolith architecture. Do not add a queue broker unless measured throughput or concurrency demonstrates the need.
+Extend the existing input path to support multiple file uploads, structured CSV/XLSX/JSON registration, direct URL registration and acquisition, and Sitemap/domain-root discovery including nested Sitemaps and permitted page acquisition. Preserve source-level outcomes and provenance for successful, partial, failed, unavailable, empty, unsupported, and unreadable sources. Keep the existing modular-monolith architecture and use the Phase B worker for long-running acquisition. Do not add a queue broker or new infrastructure without measured need.
