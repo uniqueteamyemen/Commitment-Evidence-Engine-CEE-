@@ -508,9 +508,7 @@ def create_app(
                 source.close()
 
         filename = quote(
-            (input_row.original_name if input_row and input_row.original_name else "download")
-            .replace("\\r", "")
-            .replace("\\n", "")
+            input_row.original_name if input_row and input_row.original_name else "download"
         )
         headers = {
             "Content-Length": str(artifact.byte_length),
