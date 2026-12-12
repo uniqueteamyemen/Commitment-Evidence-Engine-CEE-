@@ -525,6 +525,37 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=410, detail="stored artifact is unavailable") from exc
 
+        # Verify the stored object before sending any response bytes. The
+        # storage contract returns a seekable binary stream so the same opened
+        # object can be rewound after verification (avoiding a second-open race).
+        retrieved_digest = hashlib.sha256()
+        retrieved_length = 0
+        try:
+            while True:
+                block = source.read(1024 * 1024)
+                if not block:
+                    break
+                retrieved_length += len(block)
+                retrieved_digest.update(block)
+            if (
+                retrieved_length != artifact.byte_length
+                or retrieved_digest.hexdigest() != artifact.artifact_sha256
+            ):
+                source.close()
+                raise HTTPException(
+                    status_code=500,
+                    detail="stored artifact failed integrity verification",
+                )
+            source.seek(0)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            source.close()
+            raise HTTPException(
+                status_code=500,
+                detail="stored artifact could not be verified",
+            ) from exc
+
         def chunks():
             try:
                 while True:
