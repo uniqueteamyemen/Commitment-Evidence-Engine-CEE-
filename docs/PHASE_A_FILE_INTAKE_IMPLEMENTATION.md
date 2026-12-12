@@ -76,3 +76,19 @@ A digest proves byte-level identity against the captured bytes. It does not prov
 ## Verification
 
 The MySQL integration workflow exercises case creation, upload, metadata, exact-byte download, same-case deduplication, idempotent replay, tenant-scoped 404 behavior, and upload size rejection. Existing kernel and migration checks remain in place.
+
+## Minimal React screen
+
+The initial React 19/TypeScript/Vite/Tailwind client is in `frontend/`. It lists cases, creates a case, uploads one file, displays the captured digest, and downloads the original through the same tenant-scoped API.
+
+Run it in a second terminal after starting the API:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Vite proxies `/api/*` to the local FastAPI service. The browser does not send a tenant selector; the server context provider remains authoritative.
+
+The frontend build is checked by `.github/workflows/cee-frontend.yml`.
