@@ -12,7 +12,7 @@ This increment implements the first usable backend slice from the platform execu
 - Case-scoped duplicate detection: repeated bytes create a new input/submission record linked to the existing artifact instead of storing a second copy.
 - Idempotency-key replay: the same key and same bytes return the existing submission; reusing the key with different bytes returns HTTP 409.
 - Tenant-scoped input and artifact metadata retrieval.
-- Streamed artifact download, with tenant/case scoping applied before storage access.
+- Streamed artifact download, with tenant/case scoping applied before storage access and a byte-length/SHA-256 verification pass before any response bytes are sent.
 - Temporary-file cleanup on failed database writes and atomic replacement inside the local storage adapter.
 
 ## API
@@ -75,7 +75,7 @@ A digest proves byte-level identity against the captured bytes. It does not prov
 
 ## Verification
 
-The MySQL integration workflow exercises case creation, upload, metadata, exact-byte download, same-case deduplication, idempotent replay, tenant-scoped 404 behavior, and upload size rejection. Existing kernel and migration checks remain in place.
+The MySQL integration workflow exercises case creation, upload, metadata, exact-byte download, same-case deduplication, idempotent replay, tenant-scoped 404 behavior, upload size rejection, and refusal to download an artifact whose stored bytes no longer match its captured digest. Existing kernel and migration checks remain in place.
 
 ## Minimal React screen
 
