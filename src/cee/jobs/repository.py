@@ -261,7 +261,7 @@ class PipelineJobRepository:
         lease_seconds: int = 60,
         now: datetime | None = None,
     ) -> JobRecord | None:
-        """Finalize terminalizable jobs in committed batches, then claim one job."""
+        """Commit terminalization batches, then claim one job with attempt-local progress."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 128:
             raise ValueError("worker_id must contain 1-128 characters")
         if (
