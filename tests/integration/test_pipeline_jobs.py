@@ -314,11 +314,21 @@ class PipelineJobIntegrationTests(unittest.TestCase):
                 self.assertEqual(cancelled.status_code, 200)
                 self.assertEqual(cancelled.json()["state"], "cancelled")
 
-                foreign = client.get(
-                    f"/cases/{self.case_id}/jobs/{job_id}",
-                    headers={"x-not-used": "ignored"},
+            other_tenant_id = f"foreign-worker-tenant-{uuid4().hex}"
+            self.artifact_repository.ensure_tenant(other_tenant_id, "Foreign worker tenant")
+            foreign_app = create_app(
+                session_factory=self.session_factory,
+                storage=LocalFilesystemArtifactStorage(root),
+                context_provider=lambda: RequestContext(
+                    tenant_id=other_tenant_id,
+                    actor_id="foreign-worker-api-test",
+                ),
+            )
+            with TestClient(foreign_app) as foreign_client:
+                foreign = foreign_client.get(
+                    f"/cases/{self.case_id}/jobs/{job_id}"
                 )
-                self.assertEqual(foreign.status_code, 200)
+                self.assertEqual(foreign.status_code, 404)
 
 
 if __name__ == "__main__":
