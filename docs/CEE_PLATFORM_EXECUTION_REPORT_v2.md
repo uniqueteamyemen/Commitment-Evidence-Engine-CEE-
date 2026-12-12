@@ -131,7 +131,7 @@ The main sequencing change is intentional: **prove one real file can be uploaded
 
 **Implementation status:** The one-file product slice has been implemented in PR #9 and verified on main through PR #10's verification record. It includes the API, local storage adapter, Store/Repository/Service layers, MySQL metadata and links, exact-byte verified retrieval, same-case deduplication, idempotency, tenant-scoped product queries, and startup/periodic orphan reconciliation. A real API process restart test and hard-process-exit recovery test are present.
 
-**Formal phase status:** OPEN / NOT CLOSED. PR #11 adds the remaining service-level storage-write-failure test. It passed on code commit `a66292f8902d3fa62551646988baacf56c690e50` in MySQL/API workflow `48922484371` (**20 integration tests passed**); Kernel workflow `48922484423` also passed (**100 unit tests**). The follow-up documentation commit changes the PR head, so final-head Kernel and MySQL/API results must be inspected before the acceptance evidence is treated as current. The acceptance limitations must then be presented before an explicit closure decision.
+**Formal phase status:** OPEN / NOT CLOSED. PR #11 adds the remaining service-level storage-write-failure test. It passed on code commit `a66292f8902d3fa62551646988baacf56c690e50` in MySQL/API workflow `48922484371` (**20 integration tests passed**); Kernel workflow `48922484423` also passed (**100 unit tests**). The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed on its exact head: Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed). The acceptance limitations must still be presented before an explicit closure decision; any new PR commit requires a fresh exact-head check.
 
 **Boundaries:** the current proof is local-filesystem/same-host and uses a trusted development RequestContext. There is no production identity provider, remote object-storage adapter, or distributed transaction across the filesystem and MySQL. Orphan cleanup is grace-period-based and eventual.
 
@@ -342,11 +342,11 @@ All boxes are intentionally unchecked. The assistant will only mark a task compl
 
 ## 10. Immediate next implementation task
 
-Finish the Phase A acceptance review rather than rebuilding the one-file path:
+Present the completed Phase A acceptance evidence for the user's explicit closure decision:
 
-1. Pass the service-level storage-write-failure test added on the current acceptance-review branch.
-2. Inspect the Kernel, MySQL/API integration, and Frontend workflow results against the exact final PR head.
-3. Record the tested commit SHA, workflow run IDs, test counts, and remaining limitations in the Phase A implementation record.
-4. Present the complete acceptance evidence for the user's explicit Phase A closure decision. Keep the manually controlled checklist unchanged unless the user explicitly authorizes marking it.
+- The service-level storage-write-failure test passed; see PR #11 and MySQL/API run `48922484371` (20 tests).
+- The follow-up documentation checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed).
+- The unchanged React/TypeScript frontend build passed on main in run `48921195193`.
+- Known boundaries remain: development-only trusted RequestContext, local same-host filesystem storage, eventual grace-period orphan cleanup, and no filesystem/MySQL distributed transaction.
 
-After Phase A is explicitly closed, proceed to Phase B — Durable Worker and Job Execution. Do not start domain-specific workflows, the deferred governance/agent-control layer, or automated experiment campaigns ahead of the platform sequence.
+Keep the manually controlled checklist unchanged unless the user explicitly authorizes marking it. Do not start Phase B until Phase A is explicitly closed. Once closed, proceed to Phase B — Durable Worker and Job Execution. Do not start domain-specific workflows, the deferred governance/agent-control layer, or automated experiment campaigns ahead of the platform sequence.
