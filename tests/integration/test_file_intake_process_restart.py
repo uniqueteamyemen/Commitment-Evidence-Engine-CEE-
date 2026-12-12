@@ -67,7 +67,8 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
             cwd=str(repository_root),
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
         )
         self._wait_until_ready(process, port)
         return process
@@ -78,7 +79,11 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
         last_error = None
         while time.monotonic() < deadline:
             if process.poll() is not None:
-                self.fail(f"CEE API process exited before readiness with code {process.returncode}")
+                diagnostic = process.stderr.read() if process.stderr is not None else ""
+                self.fail(
+                    "CEE API process exited before readiness "
+                    f"with code {process.returncode}. stderr:\\n{diagnostic}"
+                )
             try:
                 with urlopen(url, timeout=1) as response:
                     if response.status == 200:
@@ -86,7 +91,12 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
             except (OSError, URLError) as exc:
                 last_error = exc
             time.sleep(0.2)
-        self.fail(f"CEE API did not become ready; last error: {last_error!r}")
+        self._stop_server(process)
+        diagnostic = process.stderr.read() if process.stderr is not None else ""
+        self.fail(
+            f"CEE API did not become ready; last error: {last_error!r}. "
+            f"stderr:\\n{diagnostic}"
+        )
 
     @staticmethod
     def _stop_server(process: subprocess.Popen | None) -> None:

@@ -150,11 +150,10 @@ class ArtifactLayersMySQLIntegrationTests(unittest.TestCase):
         injected = {"armed": True}
 
         def fail_once_before_artifact_commit(session):
-            has_artifact = any(
-                isinstance(item, ArtifactRow)
-                for item in session.identity_map.values()
-            )
-            if injected["armed"] and has_artifact:
+            # No transaction is committed between the service's read-only
+            # repository lookups and its final artifact metadata transaction.
+            # Inject the first commit failure after the verified blob write.
+            if injected["armed"]:
                 injected["armed"] = False
                 raise RuntimeError("injected MySQL transaction commit failure")
 
