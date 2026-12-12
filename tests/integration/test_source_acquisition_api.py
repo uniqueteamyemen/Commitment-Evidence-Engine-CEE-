@@ -547,7 +547,11 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             case_id=case_id,
             job_id=registration["job_id"],
         )
-        self.assertEqual(job.state, "succeeded")
+        self.assertEqual(
+            job.state,
+            "succeeded",
+            f"last_error_code={job.last_error_code}; last_error_detail={job.last_error_detail}",
+        )
         self.assertEqual(job.attempt, 1)
         details = self.client.get(
             f"/cases/{case_id}/inputs/{registration['input_id']}"
@@ -607,7 +611,10 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             case_id=case_id,
             job_id=registration["job_id"],
         )
-        self.assertEqual(queued_job.state, "queued")
+        self.assertEqual(
+            queued_job.state, "queued",
+            f"last_error_code={queued_job.last_error_code}; last_error_detail={queued_job.last_error_detail}",
+        )
         queued_input = self.client.get(
             f"/cases/{case_id}/inputs/{registration['input_id']}"
         ).json()

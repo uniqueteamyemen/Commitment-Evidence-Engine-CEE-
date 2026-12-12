@@ -403,6 +403,7 @@ class SourceRepository:
                 ))
             observation.observation_json = dict(observation.observation_json or {})
             observation.observation_json["artifact_id"] = persisted.artifact_id
+            observation.observation_json["parent_artifact_id"] = artifact.parent_artifact_id
             session.add(observation)
             session.flush()
             return persisted, reused

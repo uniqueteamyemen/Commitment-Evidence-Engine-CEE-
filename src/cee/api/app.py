@@ -748,6 +748,7 @@ def create_app(
         pair = service.repository.get_input_and_artifact(
             tenant_id=context.tenant_id, case_id=case_id, input_id=input_id
         )
+        artifact = pair[1] if pair is not None else None
         if pair is not None:
             receipt = service.get_input(
                 tenant_id=context.tenant_id, case_id=case_id, input_id=input_id
