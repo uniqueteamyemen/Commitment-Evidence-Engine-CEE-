@@ -10,16 +10,33 @@ type CaseItem = {
   created_at: string;
 };
 
-type UploadResult = {
-  input_id: string;
-  case_id: string;
-  artifact_id: string;
+type BatchInputResult = {
+  index: number;
+  input_id: string | null;
   original_name: string;
-  media_type: string;
-  byte_length: number;
-  sha256: string;
+  kind: string;
+  outcome: string;
+  state: string | null;
+  artifact_id: string | null;
+  byte_length: number | null;
+  sha256: string | null;
   duplicate: boolean;
   idempotent_replay: boolean;
+  failure_code: string | null;
+  failure_detail: string | null;
+};
+
+type BatchUploadResponse = {
+  case_id: string;
+  summary: {
+    total: number;
+    acquired: number;
+    rejected: number;
+    failed: number;
+    conflicts: number;
+    replayed: number;
+  };
+  results: BatchInputResult[];
 };
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -42,8 +59,9 @@ export default function App() {
   const [caseTitle, setCaseTitle] = useState("");
   const [profileId, setProfileId] = useState("");
   const [profileVersion, setProfileVersion] = useState("0.1");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [uploadResults, setUploadResults] = useState<BatchInputResult[]>([]);
+  const [uploadSummary, setUploadSummary] = useState<BatchUploadResponse["summary"] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -86,7 +104,8 @@ export default function App() {
       const created = await readResponse<CaseItem>(response);
       setCaseTitle("");
       await refreshCases(created.case_id);
-      setUploadResult(null);
+      setUploadResults([]);
+      setUploadSummary(null);
       setNotice("Case created.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create the case.");
@@ -95,33 +114,35 @@ export default function App() {
     }
   }
 
-  async function uploadFile(event: FormEvent<HTMLFormElement>) {
+  async function uploadFiles(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedCaseId || !selectedFile) {
-      setError("Select a case and a file first.");
+    if (!selectedCaseId || selectedFiles.length === 0) {
+      setError("Select a case and at least one file first.");
       return;
     }
 
     setBusy(true);
     setError("");
     setNotice("");
-    setUploadResult(null);
+    setUploadResults([]);
+    setUploadSummary(null);
     try {
       const body = new FormData();
-      body.append("file", selectedFile);
-      body.append("idempotency_key", crypto.randomUUID());
+      selectedFiles.forEach((file) => {
+        body.append("files", file);
+        body.append("idempotency_keys", crypto.randomUUID());
+      });
 
       const response = await fetch(
-        `/api/cases/${encodeURIComponent(selectedCaseId)}/inputs`,
+        `/api/cases/${encodeURIComponent(selectedCaseId)}/inputs/batch`,
         { method: "POST", body },
       );
-      const result = await readResponse<UploadResult>(response);
-      setUploadResult(result);
-      setSelectedFile(null);
+      const result = await readResponse<BatchUploadResponse>(response);
+      setUploadResults(result.results);
+      setUploadSummary(result.summary);
+      setSelectedFiles([]);
       setNotice(
-        result.duplicate
-          ? "This file already exists in this case. The new submission was linked to the existing artifact."
-          : "File uploaded and stored.",
+        `Processed ${result.summary.total} files: ${result.summary.acquired} acquired, ${result.summary.rejected} rejected, ${result.summary.failed} failed.`,
       );
       const picker = document.getElementById("file-picker") as HTMLInputElement | null;
       if (picker) picker.value = "";
@@ -206,10 +227,10 @@ export default function App() {
           </button>
         </form>
 
-        <form onSubmit={uploadFile} className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <form onSubmit={uploadFiles} className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Upload a source file</h2>
-            <p className="mt-1 text-sm text-slate-500">The original is stored once per case and content digest.</p>
+            <h2 className="text-lg font-semibold text-slate-900">Upload source files</h2>
+            <p className="mt-1 text-sm text-slate-500">Choose multiple originals. CSV, XLSX, and JSON are registered as structured inputs without extraction.</p>
           </div>
           <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
             Destination case
@@ -218,7 +239,8 @@ export default function App() {
               value={selectedCaseId}
               onChange={(event) => {
                 setSelectedCaseId(event.target.value);
-                setUploadResult(null);
+                setUploadResults([]);
+      setUploadSummary(null);
               }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
             >
@@ -235,21 +257,28 @@ export default function App() {
             <input
               id="file-picker"
               required
+              multiple
               type="file"
-              onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
+              accept=".csv,.xlsx,.json,.pdf,.docx,.txt,.html,.htm"
+              onChange={(event) => setSelectedFiles(Array.from(event.target.files ?? []))}
               className="block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700"
             />
           </label>
-          {selectedFile && (
-            <p className="text-xs text-slate-500">
-              {selectedFile.name} · {selectedFile.size.toLocaleString()} bytes
-            </p>
+          {selectedFiles.length > 0 && (
+            <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 p-3 text-xs text-slate-600">
+              <p className="mb-2 font-semibold text-slate-800">{selectedFiles.length} selected</p>
+              {selectedFiles.map((file, index) => (
+                <p key={`${file.name}-${file.size}-${index}`} className="break-all py-0.5">
+                  {file.name} · {file.size.toLocaleString()} bytes
+                </p>
+              ))}
+            </div>
           )}
           <button
-            disabled={busy || !selectedCaseId || !selectedFile}
+            disabled={busy || !selectedCaseId || selectedFiles.length === 0}
             className="mt-auto rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? "Working…" : "Upload file"}
+            {busy ? "Working…" : `Upload ${selectedFiles.length || ""} files`}
           </button>
         </form>
       </section>
@@ -273,33 +302,54 @@ export default function App() {
           </button>
         </div>
 
-        {uploadResult && (
-          <div className="mt-5 grid gap-3 border-t border-slate-100 pt-5 text-sm md:grid-cols-2">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Submitted file</p>
-              <p className="mt-1 break-words font-medium text-slate-900">{uploadResult.original_name}</p>
-              <p className="mt-1 text-slate-500">{uploadResult.byte_length.toLocaleString()} bytes · {uploadResult.media_type}</p>
+        {uploadSummary && (
+          <div className="mt-5 border-t border-slate-100 pt-5">
+            <div className="mb-4 flex flex-wrap gap-3 text-sm">
+              <span className="font-semibold text-slate-900">{uploadSummary.total} inputs</span>
+              <span className="text-emerald-700">{uploadSummary.acquired} acquired</span>
+              <span className="text-amber-700">{uploadSummary.rejected} rejected</span>
+              <span className="text-rose-700">{uploadSummary.failed} failed</span>
+              {uploadSummary.conflicts > 0 && (
+                <span className="text-rose-700">{uploadSummary.conflicts} conflicts</span>
+              )}
+              {uploadSummary.replayed > 0 && (
+                <span className="text-slate-600">{uploadSummary.replayed} replays</span>
+              )}
             </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Artifact SHA-256</p>
-              <p className="mt-1 break-all font-mono text-xs text-slate-700">{uploadResult.sha256}</p>
-            </div>
-            <div className="md:col-span-2">
-              <a
-                href={`/api/cases/${encodeURIComponent(uploadResult.case_id)}/artifacts/${encodeURIComponent(uploadResult.artifact_id)}/content`}
-                className="inline-flex rounded-lg bg-slate-900 px-4 py-2.5 font-semibold text-white hover:bg-slate-700"
-              >
-                Download original
-              </a>
+            <div className="divide-y divide-slate-100">
+              {uploadResults.map((item) => (
+                <div key={`${item.index}-${item.input_id ?? item.original_name}`} className="grid gap-2 py-3 text-sm md:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="min-w-0">
+                    <p className="break-all font-medium text-slate-900">{item.original_name}</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {item.kind} · {item.state ?? item.outcome}
+                      {item.byte_length !== null ? ` · ${item.byte_length.toLocaleString()} bytes` : ""}
+                    </p>
+                    {item.failure_detail && (
+                      <p className="mt-1 text-xs text-rose-700">{item.failure_code}: {item.failure_detail}</p>
+                    )}
+                    {item.sha256 && (
+                      <p className="mt-1 break-all font-mono text-[11px] text-slate-500">SHA-256: {item.sha256}</p>
+                    )}
+                  </div>
+                  {item.artifact_id && (
+                    <a
+                      href={`/api/cases/${encodeURIComponent(selectedCaseId)}/artifacts/${encodeURIComponent(item.artifact_id)}/content`}
+                      className="self-start rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Download original
+                    </a>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         )}
       </section>
 
       <footer className="text-xs leading-5 text-slate-500">
-        Development interface for the first file-intake slice. Authentication,
-        source acquisition, extraction, review, and profile execution are separate
-        platform increments.
+        Development interface for local multi-file intake. Web acquisition,
+        extraction, review, and profile execution are separate platform increments.
       </footer>
     </main>
   );

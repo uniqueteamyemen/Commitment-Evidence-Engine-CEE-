@@ -14,7 +14,6 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy.exc import SQLAlchemyError
 from pydantic import BaseModel, Field
 
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
@@ -366,10 +365,7 @@ def create_app(
                 detail="idempotency keys must be unique within a batch",
             )
 
-        try:
-            service.require_case(tenant_id=context.tenant_id, case_id=case_id)
-        except CaseNotFoundError as exc:
-            raise HTTPException(status_code=404, detail="case not found") from exc
+        service.require_case(tenant_id=context.tenant_id, case_id=case_id)
         results: list[dict[str, Any]] = []
         for index, upload in enumerate(files):
             original_name = _safe_upload_name(upload.filename)
@@ -502,47 +498,6 @@ def create_app(
                         failure_code="PERSISTENCE_CONFLICT",
                         failure_detail="The input could not be committed to the case.",
                     )
-                    results.append(
-                        _batch_input_result(
-                            index=index,
-                            original_name=original_name,
-                            kind=kind,
-                            outcome="failed" if created else "replayed",
-                            input_id=row.input_id,
-                            state=row.state,
-                            failure_code=row.failure_code,
-                            failure_detail=row.failure_detail,
-                            idempotent_replay=not created,
-                        )
-                    )
-            except SQLAlchemyError:
-                logger.exception("CEE batch input database operation failed")
-                try:
-                    row, created = service.record_failed_input(
-                        tenant_id=context.tenant_id,
-                        actor_id=context.actor_id,
-                        case_id=case_id,
-                        original_name=original_name,
-                        media_type=media_type,
-                        idempotency_key=key,
-                        input_kind=kind,
-                        input_state=InputState.FAILED,
-                        failure_code="DATABASE_OPERATION_FAILED",
-                        failure_detail="The input could not be committed because the database operation failed.",
-                    )
-                except SQLAlchemyError:
-                    logger.exception("CEE could not persist the failed input outcome")
-                    results.append(
-                        _batch_input_result(
-                            index=index,
-                            original_name=original_name,
-                            kind=kind,
-                            outcome="failed",
-                            failure_code="DATABASE_UNAVAILABLE",
-                            failure_detail="The database could not record this input outcome.",
-                        )
-                    )
-                else:
                     results.append(
                         _batch_input_result(
                             index=index,
