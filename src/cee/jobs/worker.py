@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from typing import Any, Callable
 import hashlib
+import math
 
 from ..schema import canonical_bytes
 from ..runtime.contracts import JobStage
@@ -60,6 +61,8 @@ class _AutomaticLeaseRenewer:
         self._thread.join()
         with self._error_lock:
             heartbeat_error = self._error
+        if isinstance(heartbeat_error, (JobLeaseLostError, JobCancellationRequested)):
+            raise heartbeat_error
         if exc_type is None and heartbeat_error is not None:
             raise heartbeat_error
         return False
@@ -239,6 +242,7 @@ class JobWorker:
         if (
             isinstance(interval, bool)
             or not isinstance(interval, (int, float))
+            or not math.isfinite(interval)
             or interval <= 0
             or interval >= lease_seconds / 2
         ):
