@@ -53,8 +53,7 @@ jobs:
           tar -xJf artifacts/cee-kernel-source.tar.xz -C .cee-source-reference
           tar -xJf artifacts/cee-multiprofile-overlay.tar.xz -C .cee-source-reference
 
-          # Emit the effective protected-file inventory so reviewers can see
-          # the exact paths and per-file digests checked by this run.
+          # Emit the exact baseline inventory reviewed by this CI run.
           manifest_file=".cee-source-reference/protected-files.tsv"
           : > "$manifest_file"
 
@@ -101,172 +100,14 @@ jobs:
           {
             echo "## Exact protected v0.1 file inventory"
             echo
-            echo "Each line lists a repository-relative path and archived-file SHA-256 (tab-separated)."
-            cat "$manifest_file"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          echo "Exact protected-file inventory (path and SHA-256):"
-          cat "$manifest_file"
-
-      - name: Compile readable source and tests
-        id: compile
-        run: python -m compileall -q src tests examples
-
-      - name: Run unit tests
-        id: unit_tests
-        shell: bash
-        run: |
-          set +e
-          PYTHONPATH=src:tests python -m unittest discover -s tests -v > unit-tests.log 2>&1
-          test_exit_code=$?
-          set -e
-
-          cat unit-tests.log
-
-          test_count="$(grep -E '^Ran [0-9]+ tests?' unit-tests.log | tail -n 1 | sed -E 's/^Ran ([0-9]+) tests?.*/\1/' || true)"
-          test_result="$(grep -E '^(OK|FAILED([[:space:]]|$))' unit-tests.log | tail -n 1 || true)"
-
-          echo "test_count=$test_count" >> "$GITHUB_OUTPUT"
-          echo "test_result=$test_result" >> "$GITHUB_OUTPUT"
-          exit "$test_exit_code"
-
-      - name: Run commitment profile example
-        id: commitment_example
-        shell: bash
-        run: |
-          set +e
-          PYTHONPATH=src python examples/minimal_assessment.py > commitment-example.json 2>&1
-          example_exit_code=$?
-          set -e
-
-          cat commitment-example.json
-
-          if [ "$example_exit_code" -eq 0 ]; then
-            python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          from pathlib import Path
-
-          result = json.loads(Path("commitment-example.json").read_text(encoding="utf-8"))
-          print(f"primary_status={result.get('primary_status') or 'not available'}")
-          print(f"verdict_hash={result.get('verdict_hash') or 'not available'}")
-          PY
-          else
-            echo "primary_status=not available" >> "$GITHUB_OUTPUT"
-            echo "verdict_hash=not available" >> "$GITHUB_OUTPUT"
-          fi
-
-          exit "$example_exit_code"
-
-      - name: Run research profile example
-        id: research_example
-        shell: bash
-        run: |
-          set +e
-          PYTHONPATH=src python examples/research_source_review.py > research-example.json 2>&1
-          example_exit_code=$?
-          set -e
-
-          cat research-example.json
-
-          if [ "$example_exit_code" -eq 0 ]; then
-            python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          from pathlib import Path
-
-          result = json.loads(Path("research-example.json").read_text(encoding="utf-8"))
-          payload = result.get("result_payload", {})
-          print(f"run_status={result.get('run_status') or 'not available'}")
-          print(f"match_status={payload.get('match_status') or 'not available'}")
-          print(f"source_outcome={payload.get('source_outcome') or 'not available'}")
-          print(f"lexical_coverage={payload.get('lexical_coverage_percent') or 'not available'}")
-          print(f"output_sha256={result.get('output_sha256') or 'not available'}")
-          PY
-          else
-            echo "run_status=not available" >> "$GITHUB_OUTPUT"
-            echo "match_status=not available" >> "$GITHUB_OUTPUT"
-            echo "source_outcome=not available" >> "$GITHUB_OUTPUT"
-            echo "lexical_coverage=not available" >> "$GITHUB_OUTPUT"
-            echo "output_sha256=not available" >> "$GITHUB_OUTPUT"
-          fi
-
-          exit "$example_exit_code"
-
-      - name: Publish GitHub Actions summary
-        if: always()
-        env:
-          JOB_RESULT: ${{ job.status }}
-          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
-          PYTHON_RESULT: ${{ steps.setup_python.outcome }}
-          ARCHIVE_RESULT: ${{ steps.verify_archive.outcome }}
-          OVERLAY_RESULT: ${{ steps.verify_overlay.outcome }}
-          SOURCE_SYNC_RESULT: ${{ steps.verify_source_sync.outcome }}
-          COMPILE_RESULT: ${{ steps.compile.outcome }}
-          TESTS_RESULT: ${{ steps.unit_tests.outcome }}
-          TEST_COUNT: ${{ steps.unit_tests.outputs.test_count || 'not available' }}
-          TEST_RUNNER_RESULT: ${{ steps.unit_tests.outputs.test_result || 'not available' }}
-          COMMITMENT_RESULT: ${{ steps.commitment_example.outcome }}
-          COMMITMENT_STATUS: ${{ steps.commitment_example.outputs.primary_status || 'not available' }}
-          COMMITMENT_HASH: ${{ steps.commitment_example.outputs.verdict_hash || 'not available' }}
-          RESEARCH_RESULT: ${{ steps.research_example.outcome }}
-          RESEARCH_RUN_STATUS: ${{ steps.research_example.outputs.run_status || 'not available' }}
-          RESEARCH_MATCH_STATUS: ${{ steps.research_example.outputs.match_status || 'not available' }}
-          RESEARCH_SOURCE_OUTCOME: ${{ steps.research_example.outputs.source_outcome || 'not available' }}
-          RESEARCH_LEXICAL_COVERAGE: ${{ steps.research_example.outputs.lexical_coverage || 'not available' }}
-          RESEARCH_OUTPUT_HASH: ${{ steps.research_example.outputs.output_sha256 || 'not available' }}
-        shell: bash
-        run: |
-          {
-            echo "# CEE Readable Source Verification"
-            echo
-            echo "| Field | Value |"
+            echo "| Path | Archived-file SHA-256 |"
             echo "|---|---|"
-            echo "| Overall job | $JOB_RESULT |"
-            echo "| Repository | $GITHUB_REPOSITORY |"
-            echo "| Branch / ref | $GITHUB_REF_NAME |"
-            echo "| Commit | $GITHUB_SHA |"
-            echo "| Workflow run | $GITHUB_RUN_ID |"
-            echo
-            echo "## Verification stages"
-            echo
-            echo "| Stage | Result |"
-            echo "|---|---|"
-            echo "| Checkout | $CHECKOUT_RESULT |"
-            echo "| Python setup | $PYTHON_RESULT |"
-            echo "| Core archive SHA-256 | $ARCHIVE_RESULT |"
-            echo "| Overlay archive SHA-256 | $OVERLAY_RESULT |"
-            echo "| Readable source/archive equality | $SOURCE_SYNC_RESULT |"
-            echo "| Compilation | $COMPILE_RESULT |"
-            echo "| Unit tests | $TESTS_RESULT |"
-            echo "| Commitment example | $COMMITMENT_RESULT |"
-            echo "| Research example | $RESEARCH_RESULT |"
-            echo
-            echo "## Test results"
-            echo
-            echo "- Tests executed: $TEST_COUNT"
-            echo "- Test runner result: $TEST_RUNNER_RESULT"
-            echo
-            echo "## Commitment verdict"
-            echo
-            echo "- primary_status: $COMMITMENT_STATUS"
-            echo "- verdict_hash: $COMMITMENT_HASH"
-            echo
-            echo "## Research profile diagnostic"
-            echo
-            echo "- Run status: $RESEARCH_RUN_STATUS"
-            echo "- Source outcome: $RESEARCH_SOURCE_OUTCOME"
-            echo "- Match status: $RESEARCH_MATCH_STATUS"
-            echo "- Lexical coverage (not confidence or entailment): $RESEARCH_LEXICAL_COVERAGE"
-            echo "- Assessment SHA-256: $RESEARCH_OUTPUT_HASH"
-            echo
-            echo "---"
-            echo "CI runs against inspectable Python source; preserved archives are integrity-checked snapshots."
-          } >> "$GITHUB_STEP_SUMMARY"
-\t' read -r relative_path file_sha256; do
-              printf '| %s | %s |\n' "$relative_path" "$file_sha256"
+            while IFS="$(printf '\\t')" read -r relative_path file_sha256; do
+              echo "| $relative_path | $file_sha256 |"
             done < "$manifest_file"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Exact protected-file inventory (path<TAB>SHA-256):"
+          echo "Exact protected-file inventory (path and SHA-256):"
           cat "$manifest_file"
 
       - name: Compile readable source and tests
