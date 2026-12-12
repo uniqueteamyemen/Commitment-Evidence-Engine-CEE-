@@ -261,7 +261,7 @@ class PipelineJobRepository:
         lease_seconds: int = 60,
         now: datetime | None = None,
     ) -> JobRecord | None:
-        """Claim one job atomically; competing workers skip a row already locked."""
+        """Finalize terminalizable jobs in committed batches, then claim one job."""
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 128:
             raise ValueError("worker_id must contain 1-128 characters")
         if (
@@ -272,24 +272,68 @@ class PipelineJobRepository:
             raise ValueError("lease_seconds must be a positive integer")
         moment = _now(now)
 
-        with self._session_factory() as session, session.begin():
-            for _ in range(100):
+        eligible = or_(
+            and_(
+                PipelineJobRow.state == JobState.QUEUED.value,
+                or_(
+                    PipelineJobRow.available_at.is_(None),
+                    PipelineJobRow.available_at <= moment,
+                ),
+            ),
+            and_(
+                PipelineJobRow.state == JobState.RUNNING.value,
+                PipelineJobRow.lease_expires_at <= moment,
+            ),
+        )
+
+        # Commit terminal state transitions before looking for another batch.
+        # Otherwise a scan cap followed by an exception can roll back every
+        # finalized row and permanently starve later claimable jobs.
+        while True:
+            with self._session_factory() as session, session.begin():
+                terminalizable = session.execute(
+                    select(PipelineJobRow)
+                    .where(
+                        eligible,
+                        or_(
+                            PipelineJobRow.cancel_requested_at.is_not(None),
+                            PipelineJobRow.attempt >= PipelineJobRow.max_attempts,
+                        ),
+                    )
+                    .order_by(PipelineJobRow.created_at, PipelineJobRow.job_id)
+                    .limit(100)
+                    .with_for_update(skip_locked=True)
+                ).scalars().all()
+
+                if terminalizable:
+                    for row in terminalizable:
+                        row.updated_at = moment
+                        row.finished_at = moment
+                        row.worker_id = None
+                        row.lease_expires_at = None
+                        row.lease_token = None
+                        if row.cancel_requested_at is not None:
+                            row.state = JobState.CANCELLED.value
+                            row.failure_code = None
+                            row.failure_detail = None
+                        else:
+                            row.state = JobState.FAILED.value
+                            row.failure_code = "LEASE_RETRY_LIMIT"
+                            row.failure_detail = (
+                                "Worker lease expired after maximum attempts."
+                            )
+                    session.flush()
+                    # Exiting the transaction commits this batch. Then scan
+                    # the next batch rather than raising inside the transaction.
+                    continue
+
+            with self._session_factory() as session, session.begin():
                 row = session.execute(
                     select(PipelineJobRow)
                     .where(
-                        or_(
-                            and_(
-                                PipelineJobRow.state == JobState.QUEUED.value,
-                                or_(
-                                    PipelineJobRow.available_at.is_(None),
-                                    PipelineJobRow.available_at <= moment,
-                                ),
-                            ),
-                            and_(
-                                PipelineJobRow.state == JobState.RUNNING.value,
-                                PipelineJobRow.lease_expires_at <= moment,
-                            ),
-                        )
+                        eligible,
+                        PipelineJobRow.cancel_requested_at.is_(None),
+                        PipelineJobRow.attempt < PipelineJobRow.max_attempts,
                     )
                     .order_by(PipelineJobRow.created_at, PipelineJobRow.job_id)
                     .limit(1)
@@ -298,28 +342,6 @@ class PipelineJobRepository:
 
                 if row is None:
                     return None
-
-                if row.cancel_requested_at is not None:
-                    row.state = JobState.CANCELLED.value
-                    row.finished_at = moment
-                    row.updated_at = moment
-                    row.worker_id = None
-                    row.lease_expires_at = None
-                    row.lease_token = None
-                    session.flush()
-                    continue
-
-                if row.attempt >= row.max_attempts:
-                    row.state = JobState.FAILED.value
-                    row.finished_at = moment
-                    row.updated_at = moment
-                    row.worker_id = None
-                    row.lease_expires_at = None
-                    row.lease_token = None
-                    row.failure_code = "LEASE_RETRY_LIMIT"
-                    row.failure_detail = "Worker lease expired after maximum attempts."
-                    session.flush()
-                    continue
 
                 row.state = JobState.RUNNING.value
                 row.attempt += 1
@@ -333,8 +355,6 @@ class PipelineJobRepository:
                 row.failure_detail = None
                 session.flush()
                 return _record(row)
-
-            raise RuntimeError("too many expired jobs were finalized during one claim")
 
     def _owned_row(
         self,
@@ -638,6 +658,9 @@ class PipelineJobRepository:
             elif retryable and row.attempt < row.max_attempts:
                 row.state = JobState.QUEUED.value
                 row.available_at = moment + timedelta(seconds=retry_delay_seconds)
+                # Progress is attempt-local. Retain durable checkpoints so the
+                # next attempt can resume without replaying completed stages.
+                row.progress_permille = 0
                 row.failure_code = None
                 row.failure_detail = None
                 row.last_error_code = failure_code
