@@ -64,7 +64,7 @@ Required architecture and integration evidence is present in product code and te
 - A hard-process-exit test interrupts after the file write but before metadata commit; startup reconciliation removes the stale orphan.
 - A real MySQL connection-loss test kills the transaction connection after flush and before COMMIT, then checks rollback and storage compensation.
 
-The service-level storage-write-failure integration test has passed on PR #11 code commit `a66292f8902d3fa62551646988baacf56c690e50`, in MySQL/API workflow run `48922484371` (20 integration tests passed). It demonstrates that a failed storage write leaves no object, artifact metadata, input row, or idempotency record. The PR's follow-up documentation commit changes the head SHA, so final-head Kernel and MySQL/API checks must also pass before the acceptance record is treated as current.
+The service-level storage-write-failure integration test passed on PR #11 code commit `a66292f8902d3fa62551646988baacf56c690e50`, in MySQL/API workflow run `48922484371` (20 integration tests passed). It demonstrates that a failed storage write leaves no object, artifact metadata, input row, or idempotency record. The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed Kernel run `48922661932` (100 unit tests) and MySQL/API run `48922661956` (20 integration tests, Alembic checks passed). Any later commit must be rechecked on its exact head.
 
 Known boundaries (not Phase A local-slice failures, but not to be overstated):
 
@@ -111,4 +111,4 @@ Do not use words such as **complete**, **durable**, **secure**, **production-rea
 
 ## 9. Immediate outstanding work
 
-Complete the final Phase A acceptance-review proof: run the service-level storage-write-failure integration test added on the acceptance-review branch, inspect the exact-head Kernel/MySQL/Frontend CI results, and update the acceptance record with the verified commit and run IDs. Then present the evidence for the user's explicit Phase A closure decision. The layered implementation and process-restart proof already exist; do not rebuild them. Do not start Phase B until Phase A is explicitly closed, unless the user changes the sequence.
+The technical Phase A acceptance checks now have passing evidence: the service-level storage-write-failure test passed in MySQL/API run `48922484371`; the follow-up documentation verification checkpoint passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests) on commit `c265eda4b574c7b12df049f18f23f43369fb5a12`. The React/TypeScript frontend build remains unchanged and passed on main in run `48921195193`. Present this evidence and the recorded local-storage/identity/concurrency limitations for the user's explicit Phase A closure decision. The execution checklist remains manually controlled. Do not start Phase B until Phase A is explicitly closed, unless the user changes the sequence.
