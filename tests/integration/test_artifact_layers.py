@@ -170,11 +170,18 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
         idempotency_key = f"commit-failure-{uuid4().hex}"
         admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
         killed_connections: list[int] = []
+        flush_count = 0
         armed = True
 
-        def terminate_transaction_connection_before_commit(session: Session) -> None:
-            nonlocal armed
-            if not armed:
+        def terminate_transaction_connection_after_flush(
+            session: Session, flush_context: object
+        ) -> None:
+            nonlocal armed, flush_count
+            flush_count += 1
+            # persist_new_artifact flushes input/artifact rows first, then the
+            # input-artifact link. Kill only after the second flush, with every
+            # transaction INSERT sent to MySQL but before Session.commit().
+            if not armed or flush_count < 2:
                 return
             armed = False
             transaction_connection = session.connection()
@@ -183,16 +190,17 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
                     "SELECT CONNECTION_ID()"
                 ).scalar_one()
             )
-            # KILL CONNECTION is issued through a separate privileged MySQL
-            # connection after the repository has flushed its INSERTs but
-            # immediately before SQLAlchemy asks MySQL to COMMIT them.
             with admin_engine.connect() as administrator:
                 administrator.exec_driver_sql(
                     f"KILL CONNECTION {connection_id}"
                 )
             killed_connections.append(connection_id)
 
-        event.listen(Session, "before_commit", terminate_transaction_connection_before_commit)
+        event.listen(
+            Session,
+            "after_flush_postexec",
+            terminate_transaction_connection_after_flush,
+        )
         try:
             with self.assertRaises(DBAPIError):
                 self.service.upload_input(
@@ -207,11 +215,12 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
         finally:
             event.remove(
                 Session,
-                "before_commit",
-                terminate_transaction_connection_before_commit,
+                "after_flush_postexec",
+                terminate_transaction_connection_after_flush,
             )
             admin_engine.dispose()
 
+        self.assertGreaterEqual(flush_count, 2, "fault injection did not reach the final metadata/link flush")
         self.assertEqual(len(killed_connections), 1, "fault injection did not kill the transaction connection")
         self.assertIsNone(
             self.repository.find_artifact_by_digest(
