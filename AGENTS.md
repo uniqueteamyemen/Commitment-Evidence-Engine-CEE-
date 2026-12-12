@@ -64,7 +64,7 @@ Required architecture and integration evidence is present in product code and te
 - A hard-process-exit test interrupts after the file write but before metadata commit; startup reconciliation removes the stale orphan.
 - A real MySQL connection-loss test kills the transaction connection after flush and before COMMIT, then checks rollback and storage compensation.
 
-The remaining closure proof is the service-level storage-write-failure integration test added on the current acceptance-review branch. It must pass on the exact PR head and demonstrate that a failed storage write leaves no object, artifact metadata, input row, or idempotency record. Until its CI result is inspected, mark this specific item **not yet verified**.
+The service-level storage-write-failure integration test has passed on PR #11 code commit `a66292f8902d3fa62551646988baacf56c690e50`, in MySQL/API workflow run `48922484371` (20 integration tests passed). It demonstrates that a failed storage write leaves no object, artifact metadata, input row, or idempotency record. The PR's follow-up documentation commit changes the head SHA, so final-head Kernel and MySQL/API checks must also pass before the acceptance record is treated as current.
 
 Known boundaries (not Phase A local-slice failures, but not to be overstated):
 
