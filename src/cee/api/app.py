@@ -376,8 +376,36 @@ def create_app(
                 return _upload_response(input_row, artifact_row, duplicate=False)
             except IntegrityError:
                 storage.delete(storage_key)
-                # A concurrent request may have inserted the same digest first.
+                # Resolve concurrent idempotent retries before the content-dedup case.
                 with session_factory() as session:
+                    if key:
+                        raced_input = session.execute(
+                            select(CaseInputRow).where(
+                                CaseInputRow.tenant_id == context.tenant_id,
+                                CaseInputRow.case_id == case_id,
+                                CaseInputRow.idempotency_key == key,
+                            )
+                        ).scalar_one_or_none()
+                        if raced_input is not None:
+                            raced_artifact = _artifact_for_input(
+                                session,
+                                tenant_id=context.tenant_id,
+                                case_id=case_id,
+                                input_id=raced_input.input_id,
+                            )
+                            if raced_artifact is not None:
+                                if raced_artifact.artifact_sha256 != sha256:
+                                    raise HTTPException(
+                                        status_code=409,
+                                        detail="idempotency key was concurrently used with different file bytes",
+                                    )
+                                return _upload_response(
+                                    raced_input,
+                                    raced_artifact,
+                                    duplicate=False,
+                                    idempotent_replay=True,
+                                )
+                    # A concurrent request may have inserted the same digest first.
                     winner = session.execute(
                         select(ArtifactRow).where(
                             ArtifactRow.tenant_id == context.tenant_id,
