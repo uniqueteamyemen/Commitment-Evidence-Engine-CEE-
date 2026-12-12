@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
@@ -327,6 +328,107 @@ os._exit(17)
         self.assertEqual(completed.progress_permille, 1000)
         self.assertEqual(len(seen_idempotency_keys), 1)
         self.assertIn("read-document", completed.checkpoint_json)
+
+    def test_long_handler_renews_lease_automatically_after_threshold(self):
+        job = self.create_job()
+        registry = JobHandlerRegistry()
+        observations = {}
+
+        def handler(context, payload):
+            initial_expiry = context.job.lease_expires_at
+            time.sleep(0.12)
+            current = self.repository.get_job(
+                tenant_id=self.tenant_id,
+                case_id=self.case_id,
+                job_id=job.job_id,
+            )
+            observations["renewed_expiry"] = current.lease_expires_at
+            observations["initial_expiry"] = initial_expiry
+
+        registry.register(JobStage.EXTRACTION, handler)
+        worker = JobWorker(
+            self.repository,
+            registry,
+            worker_id="worker-auto-heartbeat",
+            lease_seconds=1,
+            heartbeat_interval_seconds=0.03,
+        )
+        self.assertTrue(worker.run_once())
+        self.assertGreater(observations["renewed_expiry"], observations["initial_expiry"])
+        completed = self.repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+        )
+        self.assertEqual(completed.state, "succeeded")
+
+    def test_short_handler_finishes_before_automatic_heartbeat_threshold(self):
+        job = self.create_job()
+        registry = JobHandlerRegistry()
+        observations = {}
+
+        def handler(context, payload):
+            before = self.repository.get_job(
+                tenant_id=self.tenant_id,
+                case_id=self.case_id,
+                job_id=job.job_id,
+            )
+            time.sleep(0.02)
+            after = self.repository.get_job(
+                tenant_id=self.tenant_id,
+                case_id=self.case_id,
+                job_id=job.job_id,
+            )
+            observations["before_expiry"] = before.lease_expires_at
+            observations["after_expiry"] = after.lease_expires_at
+
+        registry.register(JobStage.EXTRACTION, handler)
+        worker = JobWorker(
+            self.repository,
+            registry,
+            worker_id="worker-short-handler",
+            lease_seconds=1,
+            heartbeat_interval_seconds=0.25,
+        )
+        self.assertTrue(worker.run_once())
+        self.assertEqual(observations["after_expiry"], observations["before_expiry"])
+
+    def test_automatic_heartbeat_observes_running_job_cancellation(self):
+        job = self.create_job()
+        registry = JobHandlerRegistry()
+        handler_started = Event()
+        release_handler = Event()
+
+        def handler(context, payload):
+            handler_started.set()
+            release_handler.wait(timeout=2)
+
+        registry.register(JobStage.EXTRACTION, handler)
+        worker = JobWorker(
+            self.repository,
+            registry,
+            worker_id="worker-auto-cancel",
+            lease_seconds=1,
+            heartbeat_interval_seconds=0.03,
+        )
+        worker_thread = Thread(target=worker.run_once)
+        worker_thread.start()
+        self.assertTrue(handler_started.wait(timeout=2))
+        self.repository.request_cancel(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+        )
+        time.sleep(0.10)
+        release_handler.set()
+        worker_thread.join(timeout=3)
+        self.assertFalse(worker_thread.is_alive(), "worker thread did not finish")
+        cancelled = self.repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+        )
+        self.assertEqual(cancelled.state, "cancelled")
 
     def test_unregistered_stage_handler_fails_without_retry(self):
         job = self.create_job()

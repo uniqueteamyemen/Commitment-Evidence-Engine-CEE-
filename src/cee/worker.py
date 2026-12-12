@@ -34,6 +34,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--once", action="store_true", help="claim and execute at most one job")
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--lease-seconds", type=int, default=60)
+    parser.add_argument(
+        "--heartbeat-interval-seconds",
+        type=float,
+        default=None,
+        help="automatic lease renewal interval (default: one-third of lease duration)",
+    )
     parser.add_argument("--retry-delay-seconds", type=int, default=2)
     args = parser.parse_args(argv)
 
@@ -44,8 +50,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("CEE_DATABASE_URL is required")
     if not handlers_ref:
         parser.error("CEE_JOB_HANDLERS_MODULE is required; no implicit handlers are installed")
-    if args.poll_interval <= 0 or args.lease_seconds < 1 or args.retry_delay_seconds < 0:
-        parser.error("poll interval, lease, or retry delay is invalid")
+    if (
+        args.poll_interval <= 0
+        or args.lease_seconds < 1
+        or args.retry_delay_seconds < 0
+        or (
+            args.heartbeat_interval_seconds is not None
+            and not 0 < args.heartbeat_interval_seconds < args.lease_seconds / 2
+        )
+    ):
+        parser.error("poll interval, lease, heartbeat interval, or retry delay is invalid")
 
     handlers = _load_handlers(handlers_ref)
     engine = build_engine(database_url)
@@ -59,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             lease_seconds=args.lease_seconds,
             retry_delay_seconds=args.retry_delay_seconds,
+            heartbeat_interval_seconds=args.heartbeat_interval_seconds,
         )
         if args.once:
             worker.run_once()

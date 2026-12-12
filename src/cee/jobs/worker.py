@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, Lock, Thread
 from typing import Any, Callable
 import hashlib
 
@@ -29,6 +29,69 @@ class PermanentJobError(RuntimeError):
 
 JobHandler = Callable[["JobExecutionContext", dict[str, Any]], Any]
 CheckpointHandler = Callable[[Any, str], Any]
+
+
+class _AutomaticLeaseRenewer:
+    """Renew a running job lease only while its handler remains active."""
+
+    def __init__(
+        self,
+        context: "JobExecutionContext",
+        *,
+        interval_seconds: float,
+    ) -> None:
+        self._context = context
+        self._interval_seconds = interval_seconds
+        self._stop = Event()
+        self._thread = Thread(
+            target=self._run,
+            name=f"cee-lease-{context.job.job_id}",
+            daemon=True,
+        )
+        self._error: Exception | None = None
+        self._error_lock = Lock()
+
+    def __enter__(self) -> "_AutomaticLeaseRenewer":
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> bool:
+        self._stop.set()
+        self._thread.join()
+        with self._error_lock:
+            heartbeat_error = self._error
+        if exc_type is None and heartbeat_error is not None:
+            raise heartbeat_error
+        return False
+
+    def _run(self) -> None:
+        context = self._context
+        while not self._stop.wait(self._interval_seconds):
+            try:
+                context.repository.heartbeat(
+                    tenant_id=context.job.tenant_id,
+                    case_id=context.job.case_id,
+                    job_id=context.job.job_id,
+                    worker_id=context.worker_id,
+                    lease_token=context._lease_token,
+                    lease_seconds=context.lease_seconds,
+                )
+            except (JobLeaseLostError, JobCancellationRequested) as exc:
+                with self._error_lock:
+                    self._error = exc
+                self._stop.set()
+                return
+            except Exception as exc:
+                # A transient database failure gets another attempt at the next
+                # interval. A later successful heartbeat clears this error.
+                with self._error_lock:
+                    self._error = exc
+            else:
+                with self._error_lock:
+                    self._error = None
+
+
+from threading import Event, Lock, Thread
 
 
 class JobHandlerRegistry:
@@ -158,16 +221,39 @@ class JobWorker:
         worker_id: str,
         lease_seconds: int = 60,
         retry_delay_seconds: int = 2,
+        heartbeat_interval_seconds: float | None = None,
     ) -> None:
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 128:
             raise ValueError("worker_id must contain 1-128 characters")
-        if lease_seconds < 1 or retry_delay_seconds < 0:
+        if (
+            isinstance(lease_seconds, bool)
+            or not isinstance(lease_seconds, int)
+            or lease_seconds < 1
+            or isinstance(retry_delay_seconds, bool)
+            or not isinstance(retry_delay_seconds, int)
+            or retry_delay_seconds < 0
+        ):
             raise ValueError("lease_seconds must be positive and retry delay non-negative")
+        interval = (
+            lease_seconds / 3
+            if heartbeat_interval_seconds is None
+            else heartbeat_interval_seconds
+        )
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or interval <= 0
+            or interval >= lease_seconds / 2
+        ):
+            raise ValueError(
+                "heartbeat interval must be positive and less than half the lease duration"
+            )
         self.repository = repository
         self.handlers = handlers
         self.worker_id = worker_id
         self.lease_seconds = lease_seconds
         self.retry_delay_seconds = retry_delay_seconds
+        self.heartbeat_interval_seconds = float(interval)
 
     def run_once(self) -> bool:
         job = self.repository.claim_next(
@@ -188,7 +274,13 @@ class JobWorker:
                 self.repository, job, self.worker_id, self.lease_seconds
             )
             context.check_cancelled()
-            handler(context, dict(job.payload_json))
+            # Short handlers finish before the first interval and perform no
+            # automatic heartbeat write. Long handlers renew until they return.
+            with _AutomaticLeaseRenewer(
+                context,
+                interval_seconds=self.heartbeat_interval_seconds,
+            ):
+                handler(context, dict(job.payload_json))
             context.check_cancelled()
             self.repository.finish_success(
                 tenant_id=job.tenant_id,
