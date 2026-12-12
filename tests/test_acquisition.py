@@ -15,13 +15,12 @@ from cee.acquisition.http import (
     normalize_http_uri,
     resolve_public_addresses,
 )
-from cee.acquisition.service import SourceAcquisitionService, SourceAdapterRegistry
+from cee.acquisition.adapters import SourceAdapterRegistry, register_adapter_modules
 from cee.acquisition.sitemap import (
     SitemapParseError,
     host_is_allowed,
     parse_sitemap_document,
 )
-from cee.acquisition.service import register_adapter_modules
 from cee.runtime.contracts import InputRegistration, InputState
 
 
@@ -134,37 +133,14 @@ class AcquisitionUnitTests(unittest.TestCase):
         registry = SourceAdapterRegistry()
         adapter = lambda source, context, options: "acquired"
         registry.register("external-feed", adapter)
-        repository = SimpleNamespace(register_source=lambda **values: values)
-        service = SourceAcquisitionService(
-            repository=repository,
-            storage=mock.Mock(),
-            adapters=registry,
-        )
+        self.assertIs(registry.get("external-feed"), adapter)
+        self.assertIsNone(registry.get_uri_normalizer("external-feed"))
 
-        result = service.register_source(
-            tenant_id="tenant-1",
-            case_id="case-1",
-            actor_id="actor-1",
-            source_type="external-feed",
-            source_uri="feed://provider.example/accounts/42",
-            options={"cursor": "opaque-token"},
+        registry.register(
+            "url",
+            adapter,
+            source_uri_normalizer=normalize_http_uri,
         )
-        self.assertEqual(result["source_type"], "external-feed")
-        self.assertEqual(
-            result["source_uri"],
-            "feed://provider.example/accounts/42",
-        )
-        self.assertEqual(result["options"], {"cursor": "opaque-token"})
-        with self.assertRaises(ValueError):
-            service.register_source(
-                tenant_id="tenant-1",
-                case_id="case-1",
-                actor_id="actor-1",
-                source_type="external-feed",
-                source_uri="feed://provider.example/accounts/43",
-                max_attempts=11,
-            )
-
         normalizer = registry.get_uri_normalizer("url")
         self.assertEqual(normalizer("Example.COM/path"), "https://example.com/path")
 

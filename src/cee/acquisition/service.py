@@ -4,13 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
-import importlib
 import json
 import logging
 import math
 from pathlib import Path
 import re
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from uuid import uuid4
@@ -22,60 +21,13 @@ from ..persistence.models import ArtifactRow, SourceObservationRow
 from ..runtime.contracts import InputState
 from ..schema import canonical_bytes
 from ..storage import ArtifactStorage
+from .adapters import SourceAdapterRegistry, register_adapter_modules
 from .http import AcquisitionError, FetchedResource, SafeHTTPFetcher, normalize_http_uri
 from .repository import SourceRepository
 from .sitemap import SitemapParseError, host_is_allowed, parse_sitemap_document
 
 
 logger = logging.getLogger(__name__)
-SourceAdapter = Callable[[Any, Any, dict[str, Any]], str]
-
-
-class SourceAdapterRegistry:
-    """Runtime registry; source types are identifiers, not a closed enum."""
-
-    def __init__(self) -> None:
-        self._adapters: dict[str, SourceAdapter] = {}
-        self._uri_normalizers: dict[str, Callable[[str], str]] = {}
-
-    def register(
-        self,
-        source_type: str,
-        adapter: SourceAdapter,
-        *,
-        source_uri_normalizer: Callable[[str], str] | None = None,
-        replace: bool = False,
-    ) -> None:
-        key = source_type.strip().lower() if isinstance(source_type, str) else ""
-        if not key or len(key) > 64:
-            raise ValueError("source_type must contain 1-64 characters")
-        if not callable(adapter):
-            raise TypeError("source adapter must be callable")
-        if key in self._adapters and not replace:
-            raise ValueError(f"source adapter {key!r} is already registered")
-        self._adapters[key] = adapter
-        if source_uri_normalizer is None:
-            self._uri_normalizers.pop(key, None)
-        elif callable(source_uri_normalizer):
-            self._uri_normalizers[key] = source_uri_normalizer
-        else:
-            raise TypeError("source_uri_normalizer must be callable")
-
-    def get(self, source_type: str) -> SourceAdapter | None:
-        return self._adapters.get(source_type.strip().lower())
-
-    def get_uri_normalizer(
-        self, source_type: str
-    ) -> Callable[[str], str] | None:
-        return self._uri_normalizers.get(source_type.strip().lower())
-
-    def types(self) -> tuple[str, ...]:
-        return tuple(sorted(self._adapters))
-
-    def __len__(self) -> int:
-        return len(self._adapters)
-
-
 @dataclass(frozen=True)
 class AdapterResult:
     state: str
@@ -89,27 +41,6 @@ class RobotsPolicy:
     sitemap_locations: tuple[str, ...]
     outcome: str
     status_code: int | None
-
-
-def register_adapter_modules(
-    service: Any, module_names: tuple[str, ...] | list[str]
-) -> None:
-    """Load optional extension modules that register adapters on a service.
-
-    Each module must expose register_adapters(registry, service). Existing
-    adapters may be replaced explicitly through registry.register(..., replace=True).
-    """
-    for module_name in module_names:
-        name = module_name.strip()
-        if not name:
-            continue
-        module = importlib.import_module(name)
-        hook = getattr(module, "register_adapters", None)
-        if not callable(hook):
-            raise RuntimeError(
-                f"source adapter module {name!r} must expose register_adapters(registry, service)"
-            )
-        hook(service.adapters, service)
 
 
 class SourceAcquisitionService:
@@ -138,6 +69,7 @@ class SourceAcquisitionService:
         fetch_timeout_seconds: float = 15.0,
         max_redirects: int = 5,
         allowed_http_ports: tuple[int, ...] = (80, 443),
+        max_attempts_ceiling: int = 10,
         user_agent: str = "CEE-Source-Acquisition/0.2",
     ) -> None:
         for name, value in (
@@ -149,6 +81,7 @@ class SourceAcquisitionService:
             ("max_depth_ceiling", max_depth_ceiling),
             ("default_resource_bytes", default_resource_bytes),
             ("max_resource_bytes_ceiling", max_resource_bytes_ceiling),
+            ("max_attempts_ceiling", max_attempts_ceiling),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -198,6 +131,7 @@ class SourceAcquisitionService:
         self.max_depth_ceiling = max_depth_ceiling
         self.default_resource_bytes = default_resource_bytes
         self.max_resource_bytes_ceiling = max_resource_bytes_ceiling
+        self.max_attempts_ceiling = max_attempts_ceiling
         self.user_agent = user_agent
 
     def register_source(
@@ -205,6 +139,16 @@ class SourceAcquisitionService:
         source_type: str, source_uri: str, options: dict[str, Any] | None = None,
         idempotency_key: str | None = None, max_attempts: int = 3,
     ):
+        if not isinstance(source_type, str) or not source_type.strip():
+            raise ValueError("source_type must be a non-empty string")
+        if (
+            isinstance(max_attempts, bool)
+            or not isinstance(max_attempts, int)
+            or not 1 <= max_attempts <= self.max_attempts_ceiling
+        ):
+            raise ValueError(
+                f"max_attempts must be between 1 and {self.max_attempts_ceiling}"
+            )
         adapter = self.adapters.get(source_type)
         if adapter is None:
             raise ValueError(f"no source adapter is registered for {source_type!r}")

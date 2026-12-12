@@ -184,6 +184,16 @@ class InputRegistration:
                 raise RuntimeContractError("file and structured inputs require original_name")
             if self.source_uri is not None:
                 raise RuntimeContractError("file and structured inputs cannot carry source_uri")
+        elif normalized_kind in {InputKind.URL.value, InputKind.SITEMAP.value}:
+            if self.source_uri is None:
+                raise RuntimeContractError("URL and sitemap inputs require source_uri")
+            object.__setattr__(
+                self,
+                "source_uri",
+                _validate_http_uri(self.source_uri, "input.source_uri"),
+            )
+            if self.original_name is not None:
+                raise RuntimeContractError("URL and sitemap inputs cannot carry original_name")
         else:
             if self.source_uri is None:
                 raise RuntimeContractError("source inputs require a non-empty source reference")
