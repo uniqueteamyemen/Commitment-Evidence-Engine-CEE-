@@ -36,7 +36,9 @@ class FakeFetcher:
         self.responses = responses
         self.calls = []
 
-    def fetch(self, uri, *, max_bytes=None, allowed_domains=None):
+    def fetch(self, uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+        if request_hook is not None:
+            request_hook(uri)
         self.calls.append((uri, max_bytes, tuple(allowed_domains or ())))
         if uri not in self.responses:
             raise AssertionError(f"unexpected fetch: {uri}")
@@ -455,6 +457,180 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertTrue(all(item.parent_artifact_id == child_sitemap_id for item in page_artifacts))
         self.assertEqual(len(input_links), 4)
 
+    def test_sitemap_enforces_and_persists_per_host_request_limit(self):
+        case_id = self.create_case()
+        root = "https://example.test/"
+        robots_uri = "https://example.test/robots.txt"
+        sitemap_uri = "https://example.test/sitemap.xml"
+        page_a = "https://example.test/a.html"
+        page_b = "https://example.test/b.html"
+        sitemap_body = (
+            b'<?xml version="1.0"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/a.html</loc></url>"
+            b"<url><loc>https://example.test/b.html</loc></url>"
+            b"</urlset>"
+        )
+        registered = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "sitemap",
+                "source_uri": root,
+                "options": {
+                    "max_pages": 10,
+                    "max_sitemaps": 5,
+                    "max_requests_per_host": 3,
+                },
+            },
+        )
+        self.assertEqual(registered.status_code, 202, registered.text)
+        registration = registered.json()
+        fetcher = FakeFetcher({
+            robots_uri: self.resource(
+                robots_uri,
+                b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap.xml\n",
+                content_type="text/plain",
+            ),
+            sitemap_uri: self.resource(sitemap_uri, sitemap_body, content_type="application/xml"),
+            page_a: self.resource(page_a, b"<html>Page A</html>"),
+            page_b: self.resource(page_b, b"<html>Page B</html>"),
+        })
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        self.process_registered_input(case_id, registration)
+
+        self.assertEqual(
+            [call[0] for call in fetcher.calls],
+            [robots_uri, sitemap_uri, page_a],
+        )
+        source_row = self.app.state.source_repository.get_input(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            input_id=registration["input_id"],
+        )
+        self.assertEqual(
+            source_row.source_options_json["max_requests_per_host"], 3
+        )
+        details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(details.json()["state"], "partial")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        self.assertTrue(any(
+            item["failure_code"] == "HOST_REQUEST_LIMIT_REACHED"
+            and item["outcome"] == "blocked"
+            for item in observations
+        ))
+
+    def test_sitemap_retry_resumes_without_refetching_completed_pages(self):
+        case_id = self.create_case()
+        root = "https://example.test/"
+        robots_uri = "https://example.test/robots.txt"
+        sitemap_uri = "https://example.test/sitemap.xml"
+        page_a = "https://example.test/a.html"
+        page_b = "https://example.test/b.html"
+        sitemap_body = (
+            b'<?xml version="1.0"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/a.html</loc></url>"
+            b"<url><loc>https://example.test/b.html</loc></url>"
+            b"</urlset>"
+        )
+        registered = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "sitemap",
+                "source_uri": root,
+                "max_attempts": 2,
+            },
+        )
+        self.assertEqual(registered.status_code, 202, registered.text)
+        registration = registered.json()
+
+        class FailOnceFetcher(FakeFetcher):
+            def __init__(self, responses):
+                super().__init__(responses)
+                self.fail_page_b_once = True
+
+            def fetch(self, uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if uri == page_b and self.fail_page_b_once:
+                    if request_hook is not None:
+                        request_hook(uri)
+                    self.calls.append((uri, max_bytes, tuple(allowed_domains or ())))
+                    self.fail_page_b_once = False
+                    raise RuntimeError("simulated worker interruption after page A")
+                return super().fetch(
+                    uri, max_bytes=max_bytes, allowed_domains=allowed_domains,
+                    request_hook=request_hook,
+                )
+
+        fetcher = FailOnceFetcher({
+            robots_uri: self.resource(
+                robots_uri,
+                b"User-agent: *\nAllow: /\nSitemap: https://example.test/sitemap.xml\n",
+                content_type="text/plain",
+            ),
+            sitemap_uri: self.resource(sitemap_uri, sitemap_body, content_type="application/xml"),
+            page_a: self.resource(page_a, b"<html>Page A</html>"),
+            page_b: self.resource(page_b, b"<html>Page B</html>"),
+        })
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        handlers = JobHandlerRegistry()
+        handlers.register(
+            JobStage.ACQUISITION,
+            self.app.state.source_acquisition_service.handle_job,
+        )
+        worker = JobWorker(
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
+            handlers,
+            worker_id=f"resume-worker-{uuid4().hex[:8]}",
+            lease_seconds=30,
+            retry_delay_seconds=0,
+            heartbeat_interval_seconds=5,
+        )
+
+        self.assertTrue(worker.run_once())
+        queued_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(
+            queued_job.state, "queued",
+            f"last_error_code={queued_job.last_error_code}; last_error_detail={queued_job.last_error_detail}",
+        )
+
+        self.assertTrue(worker.run_once())
+        completed_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(completed_job.state, "succeeded")
+        self.assertEqual(completed_job.attempt, 2)
+        self.assertEqual(sum(call[0] == page_a for call in fetcher.calls), 1)
+        self.assertEqual(sum(call[0] == page_b for call in fetcher.calls), 2)
+        self.assertEqual(sum(call[0] == sitemap_uri for call in fetcher.calls), 2)
+        details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(details.json()["state"], "acquired")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        page_a_observations = [
+            item for item in observations
+            if item["source_kind"] == "discovered_page"
+            and item["requested_uri"] == page_a
+            and item["outcome"] == "acquired"
+        ]
+        self.assertEqual(len(page_a_observations), 1)
+
     def test_domain_root_does_not_guess_a_sitemap_location(self):
         case_id = self.create_case()
         root = "https://example.test/"
@@ -603,7 +779,9 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None):
+            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if request_hook is not None:
+                    request_hook(requested_uri)
                 self.calls.append(requested_uri)
                 if len(self.calls) == 1:
                     return SourceAcquisitionApiIntegrationTests.resource(

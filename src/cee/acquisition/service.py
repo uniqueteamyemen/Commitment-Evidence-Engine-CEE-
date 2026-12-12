@@ -9,7 +9,7 @@ import logging
 import math
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from uuid import uuid4
@@ -60,6 +60,8 @@ class SourceAcquisitionService:
         adapters: SourceAdapterRegistry | None = None,
         default_max_pages: int = 50,
         max_pages_ceiling: int = 500,
+        default_max_requests_per_host: int = 100,
+        max_requests_per_host_ceiling: int = 1000,
         default_max_sitemaps: int = 20,
         max_sitemaps_ceiling: int = 100,
         default_max_depth: int = 5,
@@ -75,6 +77,8 @@ class SourceAcquisitionService:
         for name, value in (
             ("default_max_pages", default_max_pages),
             ("max_pages_ceiling", max_pages_ceiling),
+            ("default_max_requests_per_host", default_max_requests_per_host),
+            ("max_requests_per_host_ceiling", max_requests_per_host_ceiling),
             ("default_max_sitemaps", default_max_sitemaps),
             ("max_sitemaps_ceiling", max_sitemaps_ceiling),
             ("default_max_depth", default_max_depth),
@@ -87,6 +91,10 @@ class SourceAcquisitionService:
                 raise ValueError(f"{name} must be a positive integer")
         if default_max_pages > max_pages_ceiling:
             raise ValueError("default_max_pages cannot exceed max_pages_ceiling")
+        if default_max_requests_per_host > max_requests_per_host_ceiling:
+            raise ValueError(
+                "default_max_requests_per_host cannot exceed max_requests_per_host_ceiling"
+            )
         if default_max_sitemaps > max_sitemaps_ceiling:
             raise ValueError("default_max_sitemaps cannot exceed max_sitemaps_ceiling")
         if default_max_depth > max_depth_ceiling:
@@ -125,6 +133,8 @@ class SourceAcquisitionService:
             )
         self.default_max_pages = default_max_pages
         self.max_pages_ceiling = max_pages_ceiling
+        self.default_max_requests_per_host = default_max_requests_per_host
+        self.max_requests_per_host_ceiling = max_requests_per_host_ceiling
         self.default_max_sitemaps = default_max_sitemaps
         self.max_sitemaps_ceiling = max_sitemaps_ceiling
         self.default_max_depth = default_max_depth
@@ -155,6 +165,21 @@ class SourceAcquisitionService:
         if options is not None and not isinstance(options, dict):
             raise ValueError("options must be a JSON object")
         source_type_key = source_type.strip().lower()
+        source_options = dict(options or {})
+        if source_type_key in {"url", "sitemap"}:
+            max_requests = source_options.get(
+                "max_requests_per_host", self.default_max_requests_per_host
+            )
+            if (
+                isinstance(max_requests, bool)
+                or not isinstance(max_requests, int)
+                or not 1 <= max_requests <= self.max_requests_per_host_ceiling
+            ):
+                raise ValueError(
+                    "max_requests_per_host must be an integer from "
+                    f"1 to {self.max_requests_per_host_ceiling}"
+                )
+            source_options["max_requests_per_host"] = max_requests
         if not isinstance(source_uri, str) or not source_uri.strip():
             raise ValueError("source_uri must be a non-empty string")
         source_reference = source_uri.strip()
@@ -169,7 +194,7 @@ class SourceAcquisitionService:
         return self.repository.register_source(
             tenant_id=tenant_id, case_id=case_id, actor_id=actor_id,
             source_type=source_type_key,
-            source_uri=normalized_uri, options=options or {},
+            source_uri=normalized_uri, options=source_options,
             idempotency_key=idempotency_key, max_attempts=max_attempts,
         )
 
@@ -183,6 +208,9 @@ class SourceAcquisitionService:
         )
         if source is None:
             raise PermanentJobError("SOURCE_INPUT_NOT_FOUND", "The registered source input no longer exists.")
+        if source.state in {InputState.ACQUIRED.value, InputState.EMPTY.value}:
+            context.update_progress(990)
+            return
         adapter = self.adapters.get(source.kind)
         if adapter is None:
             self.repository.set_input_state(
@@ -225,7 +253,7 @@ class SourceAcquisitionService:
                 http_status=exc.status_code, byte_count=exc.byte_count,
             )
             blocked_codes = {
-                "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT",
+                "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT", "HOST_REQUEST_LIMIT_REACHED",
                 "UNSAFE_PORT", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP", "SOURCE_BLOCKED",
             }
             if exc.retryable and job.attempt < job.max_attempts:
@@ -302,7 +330,7 @@ class SourceAcquisitionService:
     ) -> None:
         if code in {
             "ROBOTS_DENIED", "ROBOTS_DISALLOWED", "UNSAFE_DESTINATION",
-            "UNSAFE_REDIRECT", "UNSAFE_PORT", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP",
+            "UNSAFE_REDIRECT", "UNSAFE_PORT", "HOST_REQUEST_LIMIT_REACHED", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP",
             "SOURCE_BLOCKED",
         }:
             outcome = "blocked"
@@ -356,9 +384,22 @@ class SourceAcquisitionService:
             raise ValueError(
                 f"max_resource_bytes must be an integer from 1 to {self.max_resource_bytes_ceiling}"
             )
+        max_requests = options.get(
+            "max_requests_per_host", self.default_max_requests_per_host
+        )
+        if (
+            isinstance(max_requests, bool)
+            or not isinstance(max_requests, int)
+            or not 1 <= max_requests <= self.max_requests_per_host_ceiling
+        ):
+            raise ValueError(
+                "max_requests_per_host must be an integer from "
+                f"1 to {self.max_requests_per_host_ceiling}"
+            )
         result: dict[str, Any] = {
             "allowed_domains": allowed_domains,
             "max_resource_bytes": max_resource_bytes,
+            "max_requests_per_host": max_requests,
         }
         if include_sitemap_limits:
             for name, default, ceiling in (
@@ -379,12 +420,67 @@ class SourceAcquisitionService:
         return result
 
     def _fetch(
-        self, uri: str, *, allowed_domains: list[str], max_bytes: int | None = None
+        self, uri: str, *, allowed_domains: list[str], max_bytes: int | None = None,
+        request_hook: Callable[[str], None] | None = None,
     ) -> FetchedResource:
-        return self.fetcher.fetch(
-            uri, max_bytes=max_bytes or self.default_resource_bytes,
-            allowed_domains=allowed_domains,
-        )
+        kwargs: dict[str, Any] = {
+            "max_bytes": max_bytes or self.default_resource_bytes,
+            "allowed_domains": allowed_domains,
+        }
+        if request_hook is not None:
+            kwargs["request_hook"] = request_hook
+        return self.fetcher.fetch(uri, **kwargs)
+
+    @staticmethod
+    def _request_guard(
+        limit: int, observations: list[SourceObservationRow]
+    ) -> Callable[[str], None]:
+        """Enforce a per-host request ceiling across this source's retries.
+
+        Successful/empty observations and HTTP responses are durable request
+        checkpoints. Redirect hops are counted from their recorded lineage.
+        """
+        counts: dict[str, int] = {}
+        request_kinds = {
+            "robots", "direct_url", "sitemap_document", "discovered_page"
+        }
+
+        def add(uri: str | None) -> None:
+            if not isinstance(uri, str) or not uri:
+                return
+            host = (urlsplit(uri).hostname or "").lower().rstrip(".")
+            if not host:
+                return
+            counts[host] = counts.get(host, 0) + 1
+
+        for observation in observations:
+            if observation.source_kind not in request_kinds:
+                continue
+            if (
+                observation.http_status is None
+                and observation.outcome not in {"acquired", "empty"}
+            ):
+                continue
+            add(observation.requested_uri)
+            details = observation.observation_json or {}
+            redirects = details.get("redirects", [])
+            if isinstance(redirects, list):
+                for redirect_uri in redirects:
+                    add(redirect_uri)
+
+        def reserve(uri: str) -> None:
+            host = (urlsplit(uri).hostname or "").lower().rstrip(".")
+            if not host:
+                raise AcquisitionError("INVALID_REQUEST_HOST", "HTTP request has no hostname")
+            used = counts.get(host, 0)
+            if used >= limit:
+                raise AcquisitionError(
+                    "HOST_REQUEST_LIMIT_REACHED",
+                    f"Per-host request limit ({limit}) reached for {host}",
+                )
+            counts[host] = used + 1
+
+        return reserve
 
     def _new_observation(
         self, *, tenant_id: str, case_id: str, input_id: str,
@@ -525,9 +621,26 @@ class SourceAcquisitionService:
     ) -> str:
         source_uri = source.source_uri
         config = self._options(source_uri, options, include_sitemap_limits=False)
+        prior_observations = self.repository.list_observations(
+            tenant_id=source.tenant_id, case_id=source.case_id,
+            input_id=source.input_id,
+        )
+        completed = [
+            item for item in prior_observations
+            if item.source_kind == "direct_url" and item.outcome in {"acquired", "empty"}
+        ]
+        if completed:
+            return (
+                InputState.EMPTY.value
+                if completed[-1].outcome == "empty"
+                else InputState.ACQUIRED.value
+            )
+        request_hook = self._request_guard(
+            config["max_requests_per_host"], prior_observations
+        )
         resource = self._fetch(
             source_uri, allowed_domains=config["allowed_domains"],
-            max_bytes=config["max_resource_bytes"],
+            max_bytes=config["max_resource_bytes"], request_hook=request_hook,
         )
         self._check_http_status(resource)
         self._capture(
@@ -540,13 +653,16 @@ class SourceAcquisitionService:
     def _robots_policy(
         self, *, source: Any, uri: str, cache: dict[str, RobotsPolicy],
         allowed_domains: list[str],
+        request_hook: Callable[[str], None] | None = None,
     ) -> RobotsPolicy:
         parsed = urlsplit(uri)
         origin = urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
         if origin in cache:
             return cache[origin]
         robots_url = origin + "/robots.txt"
-        resource = self._fetch(robots_url, allowed_domains=allowed_domains)
+        resource = self._fetch(
+            robots_url, allowed_domains=allowed_domains, request_hook=request_hook
+        )
         if resource.status_code in {404, 410}:
             parser = RobotFileParser(robots_url)
             parser.parse([])
@@ -571,7 +687,10 @@ class SourceAcquisitionService:
                 outcome="unavailable" if code == "ROBOTS_UNAVAILABLE" else "blocked",
                 http_status=resource.status_code, byte_count=len(resource.body),
                 failure_code=code,
-                observation={"detail": f"robots.txt returned HTTP {resource.status_code}"},
+                observation={
+                    "detail": f"robots.txt returned HTTP {resource.status_code}",
+                    "redirects": list(resource.redirects),
+                },
             )
             raise AcquisitionError(
                 code, f"robots.txt returned HTTP {resource.status_code}",
@@ -593,6 +712,7 @@ class SourceAcquisitionService:
             observation={
                 "policy": policy.outcome,
                 "sitemap_locations": list(policy.sitemap_locations),
+                "redirects": list(resource.redirects),
             },
         )
         cache[origin] = policy
@@ -601,9 +721,11 @@ class SourceAcquisitionService:
     def _robots_allows(
         self, *, source: Any, uri: str, cache: dict[str, RobotsPolicy],
         allowed_domains: list[str],
+        request_hook: Callable[[str], None] | None = None,
     ) -> bool:
         policy = self._robots_policy(
-            source=source, uri=uri, cache=cache, allowed_domains=allowed_domains
+            source=source, uri=uri, cache=cache, allowed_domains=allowed_domains,
+            request_hook=request_hook,
         )
         return policy.parser.can_fetch(self.user_agent, uri)
 
@@ -613,13 +735,27 @@ class SourceAcquisitionService:
         source_uri = source.source_uri
         config = self._options(source_uri, options, include_sitemap_limits=True)
         allowed_domains = config["allowed_domains"]
+        prior_observations = self.repository.list_observations(
+            tenant_id=source.tenant_id, case_id=source.case_id,
+            input_id=source.input_id,
+        )
+        completed_pages = {
+            item.requested_uri: item.outcome
+            for item in prior_observations
+            if item.source_kind == "discovered_page"
+            and item.outcome in {"acquired", "empty"}
+            and item.requested_uri
+        }
+        request_hook = self._request_guard(
+            config["max_requests_per_host"], prior_observations
+        )
         robots_cache: dict[str, RobotsPolicy] = {}
         parsed_start = urlsplit(source_uri)
         is_domain_root = parsed_start.path in {"", "/"} and not parsed_start.query
         if is_domain_root:
             root_policy = self._robots_policy(
                 source=source, uri=source_uri, cache=robots_cache,
-                allowed_domains=allowed_domains,
+                allowed_domains=allowed_domains, request_hook=request_hook,
             )
             sitemap_uris = list(root_policy.sitemap_locations)
             if not sitemap_uris:
@@ -694,7 +830,7 @@ class SourceAcquisitionService:
                 continue
             if config["respect_robots"] and not self._robots_allows(
                 source=source, uri=sitemap_uri, cache=robots_cache,
-                allowed_domains=allowed_domains,
+                allowed_domains=allowed_domains, request_hook=request_hook,
             ):
                 self.repository.record_observation(
                     tenant_id=source.tenant_id, case_id=source.case_id,
@@ -709,7 +845,7 @@ class SourceAcquisitionService:
             try:
                 resource = self._fetch(
                     sitemap_uri, allowed_domains=allowed_domains,
-                    max_bytes=config["max_resource_bytes"],
+                    max_bytes=config["max_resource_bytes"], request_hook=request_hook,
                 )
                 self._check_http_status(resource)
                 if not resource.body:
@@ -775,7 +911,7 @@ class SourceAcquisitionService:
                     raise
                 failed_resources += 1
                 if exc.code in {
-                    "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT",
+                    "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT", "HOST_REQUEST_LIMIT_REACHED",
                     "UNSAFE_PORT", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP",
                     "SOURCE_BLOCKED",
                 }:
@@ -818,6 +954,18 @@ class SourceAcquisitionService:
 
         for page_index, (page_uri, parent_id) in enumerate(unique_pages):
             context.check_cancelled()
+            previous_outcome = completed_pages.get(page_uri)
+            if previous_outcome is not None:
+                if previous_outcome == "acquired":
+                    successful_pages += 1
+                else:
+                    empty_resources += 1
+                progress = min(
+                    990,
+                    int(100 + 890 * (page_index + 1) / max(1, len(unique_pages))),
+                )
+                context.update_progress(progress)
+                continue
             if not host_is_allowed(page_uri, allowed_domains):
                 self.repository.record_observation(
                     tenant_id=source.tenant_id, case_id=source.case_id,
@@ -833,12 +981,12 @@ class SourceAcquisitionService:
                 try:
                     allowed = self._robots_allows(
                         source=source, uri=page_uri, cache=robots_cache,
-                        allowed_domains=allowed_domains,
+                        allowed_domains=allowed_domains, request_hook=request_hook,
                     )
                 except AcquisitionError as exc:
                     failed_resources += 1
                     if exc.code in {
-                        "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT",
+                        "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT", "HOST_REQUEST_LIMIT_REACHED",
                         "UNSAFE_PORT", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP",
                         "SOURCE_BLOCKED",
                     }:
@@ -858,7 +1006,7 @@ class SourceAcquisitionService:
             try:
                 resource = self._fetch(
                     page_uri, allowed_domains=allowed_domains,
-                    max_bytes=config["max_resource_bytes"],
+                    max_bytes=config["max_resource_bytes"], request_hook=request_hook,
                 )
                 self._check_http_status(resource)
                 self._capture(
@@ -883,7 +1031,7 @@ class SourceAcquisitionService:
                 )
                 failed_resources += 1
                 if exc.code in {
-                    "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT",
+                    "ROBOTS_DENIED", "UNSAFE_DESTINATION", "UNSAFE_REDIRECT", "HOST_REQUEST_LIMIT_REACHED",
                     "UNSAFE_PORT", "DOMAIN_NOT_ALLOWED", "NO_ALLOWED_SITEMAP",
                     "SOURCE_BLOCKED",
                 }:

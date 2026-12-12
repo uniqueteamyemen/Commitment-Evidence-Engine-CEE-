@@ -243,6 +243,12 @@ def create_app(
         repository=source_repository,
         storage=storage,
         adapters=source_adapter_registry,
+        default_max_requests_per_host=int(
+            os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_REQUESTS_PER_HOST", "100")
+        ),
+        max_requests_per_host_ceiling=int(
+            os.environ.get("CEE_ACQUISITION_MAX_REQUESTS_PER_HOST_CEILING", "1000")
+        ),
         max_attempts_ceiling=(
             source_max_attempts_ceiling
             if source_max_attempts_ceiling is not None

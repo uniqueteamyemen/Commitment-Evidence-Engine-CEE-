@@ -31,6 +31,12 @@ def register_handlers(registry: JobHandlerRegistry) -> None:
         storage=LocalFilesystemArtifactStorage(storage_root),
         default_max_pages=int(os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_PAGES", "50")),
         max_pages_ceiling=int(os.environ.get("CEE_ACQUISITION_MAX_PAGES_CEILING", "500")),
+        default_max_requests_per_host=int(
+            os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_REQUESTS_PER_HOST", "100")
+        ),
+        max_requests_per_host_ceiling=int(
+            os.environ.get("CEE_ACQUISITION_MAX_REQUESTS_PER_HOST_CEILING", "1000")
+        ),
         default_max_sitemaps=int(os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_SITEMAPS", "20")),
         max_sitemaps_ceiling=int(os.environ.get("CEE_ACQUISITION_MAX_SITEMAPS_CEILING", "100")),
         default_max_depth=int(os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_DEPTH", "5")),
