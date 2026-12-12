@@ -14,11 +14,12 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from pydantic import BaseModel, Field
 
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
 from ..jobs.repository import JobCaseNotFoundError, JobNotFoundError, PipelineJobRepository
-from ..runtime.contracts import JobStage
+from ..runtime.contracts import InputKind, InputState, JobStage
 from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
 from ..persistence.database import build_engine, build_session_factory
 from ..services.artifact_intake import (
@@ -80,6 +81,8 @@ class FileUploadResponse(BaseModel):
     media_type: str
     byte_length: int
     sha256: str
+    kind: str
+    state: str
     duplicate: bool = False
     idempotent_replay: bool = False
 
@@ -102,6 +105,58 @@ def _case_response(row: Any) -> dict[str, Any]:
     }
 
 
+
+def _safe_upload_name(filename: str | None) -> str:
+    name = (
+        (filename or "upload.bin")
+        .replace("\\", "/")
+        .rsplit("/", 1)[-1]
+    )
+    return (
+        name.replace("\r", "").replace("\n", "").strip()[:512]
+        or "upload.bin"
+    )
+
+
+def _local_input_kind(filename: str) -> InputKind:
+    if Path(filename).suffix.lower() in {".csv", ".xlsx", ".json"}:
+        return InputKind.STRUCTURED_DATA
+    return InputKind.FILE
+
+
+def _batch_input_result(
+    *,
+    index: int,
+    original_name: str,
+    kind: InputKind,
+    outcome: str,
+    input_id: str | None = None,
+    state: str | None = None,
+    artifact_id: str | None = None,
+    byte_length: int | None = None,
+    sha256: str | None = None,
+    duplicate: bool = False,
+    idempotent_replay: bool = False,
+    failure_code: str | None = None,
+    failure_detail: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "index": index,
+        "input_id": input_id,
+        "original_name": original_name,
+        "kind": kind.value,
+        "outcome": outcome,
+        "state": state,
+        "artifact_id": artifact_id,
+        "byte_length": byte_length,
+        "sha256": sha256,
+        "duplicate": duplicate,
+        "idempotent_replay": idempotent_replay,
+        "failure_code": failure_code,
+        "failure_detail": failure_detail,
+    }
+
+
 def _upload_response(receipt: Any) -> dict[str, Any]:
     return {
         "input_id": receipt.input_id,
@@ -111,6 +166,8 @@ def _upload_response(receipt: Any) -> dict[str, Any]:
         "media_type": receipt.media_type,
         "byte_length": receipt.byte_length,
         "sha256": receipt.sha256,
+        "kind": receipt.kind,
+        "state": receipt.state,
         "duplicate": receipt.duplicate,
         "idempotent_replay": receipt.idempotent_replay,
     }
@@ -259,15 +316,7 @@ def create_app(
         idempotency_key: str | None = Form(default=None, max_length=160),
         context: RequestContext = Depends(current_context),
     ) -> dict[str, Any]:
-        original_name = (
-            (file.filename or "upload.bin")
-            .replace("\\", "/")
-            .rsplit("/", 1)[-1]
-        )
-        original_name = (
-            original_name.replace("\r", "").replace("\n", "").strip()[:512]
-            or "upload.bin"
-        )
+        original_name = _safe_upload_name(file.filename)
         media_type = (file.content_type or "application/octet-stream")[:160]
         try:
             file.file.seek(0)
@@ -291,6 +340,305 @@ def create_app(
             _raise_http_error(exc)
         finally:
             await file.close()
+
+    @app.post("/cases/{case_id}/inputs/batch")
+    async def upload_inputs(
+        case_id: str,
+        files: list[UploadFile] = File(...),
+        idempotency_keys: list[str] = Form(default=[]),
+        context: RequestContext = Depends(current_context),
+    ) -> dict[str, Any]:
+        if not files:
+            raise HTTPException(status_code=422, detail="at least one file is required")
+        if idempotency_keys and len(idempotency_keys) != len(files):
+            raise HTTPException(
+                status_code=422,
+                detail="provide exactly one idempotency key per file or omit them all",
+            )
+        keys = [
+            (value.strip() or None) if value is not None else None
+            for value in idempotency_keys
+        ]
+        supplied_keys = [key for key in keys if key]
+        if len(supplied_keys) != len(set(supplied_keys)):
+            raise HTTPException(
+                status_code=422,
+                detail="idempotency keys must be unique within a batch",
+            )
+
+        try:
+            service.require_case(tenant_id=context.tenant_id, case_id=case_id)
+        except CaseNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="case not found") from exc
+        results: list[dict[str, Any]] = []
+        for index, upload in enumerate(files):
+            original_name = _safe_upload_name(upload.filename)
+            media_type = (upload.content_type or "application/octet-stream")[:160]
+            kind = _local_input_kind(original_name)
+            key = keys[index] if keys else None
+            try:
+                upload.file.seek(0)
+                receipt = service.upload_input(
+                    tenant_id=context.tenant_id,
+                    actor_id=context.actor_id,
+                    case_id=case_id,
+                    source=upload.file,
+                    original_name=original_name,
+                    media_type=media_type,
+                    idempotency_key=key,
+                    input_kind=kind,
+                )
+                results.append(
+                    _batch_input_result(
+                        index=index,
+                        original_name=original_name,
+                        kind=kind,
+                        outcome="acquired",
+                        input_id=receipt.input_id,
+                        state=receipt.state,
+                        artifact_id=receipt.artifact_id,
+                        byte_length=receipt.byte_length,
+                        sha256=receipt.sha256,
+                        duplicate=receipt.duplicate,
+                        idempotent_replay=receipt.idempotent_replay,
+                    )
+                )
+            except (EmptyUploadError, UploadTooLargeError) as exc:
+                failure_code = (
+                    "EMPTY_UPLOAD" if isinstance(exc, EmptyUploadError)
+                    else "UPLOAD_TOO_LARGE"
+                )
+                failure_detail = str(exc)[:500]
+                row, created = service.record_failed_input(
+                    tenant_id=context.tenant_id,
+                    actor_id=context.actor_id,
+                    case_id=case_id,
+                    original_name=original_name,
+                    media_type=media_type,
+                    idempotency_key=key,
+                    input_kind=kind,
+                    input_state=InputState.REJECTED,
+                    failure_code=failure_code,
+                    failure_detail=failure_detail,
+                )
+                if created:
+                    outcome = "rejected"
+                elif row.state in {InputState.REJECTED.value, InputState.FAILED.value}:
+                    outcome = "replayed"
+                else:
+                    outcome = "conflict"
+                results.append(
+                    _batch_input_result(
+                        index=index,
+                        original_name=original_name,
+                        kind=kind,
+                        outcome=outcome,
+                        input_id=row.input_id,
+                        state=row.state,
+                        failure_code=row.failure_code or failure_code,
+                        failure_detail=row.failure_detail or failure_detail,
+                        idempotent_replay=not created,
+                    )
+                )
+            except IdempotencyConflictError:
+                previous = (
+                    service.get_input_by_idempotency_key(
+                        tenant_id=context.tenant_id,
+                        case_id=case_id,
+                        idempotency_key=key,
+                    )
+                    if key else None
+                )
+                results.append(
+                    _batch_input_result(
+                        index=index,
+                        original_name=original_name,
+                        kind=kind,
+                        outcome="conflict",
+                        input_id=previous.input_id if previous else None,
+                        state=previous.state if previous else None,
+                        failure_code="IDEMPOTENCY_KEY_REUSED",
+                        failure_detail="This idempotency key is already associated with a different file.",
+                    )
+                )
+            except PersistenceConflictError:
+                previous = (
+                    service.get_input_by_idempotency_key(
+                        tenant_id=context.tenant_id,
+                        case_id=case_id,
+                        idempotency_key=key,
+                    )
+                    if key else None
+                )
+                if previous is not None:
+                    outcome = (
+                        "replayed"
+                        if previous.state in {InputState.REJECTED.value, InputState.FAILED.value}
+                        else "conflict"
+                    )
+                    results.append(
+                        _batch_input_result(
+                            index=index,
+                            original_name=original_name,
+                            kind=kind,
+                            outcome=outcome,
+                            input_id=previous.input_id,
+                            state=previous.state,
+                            failure_code=previous.failure_code,
+                            failure_detail=previous.failure_detail,
+                            idempotent_replay=True,
+                        )
+                    )
+                else:
+                    row, created = service.record_failed_input(
+                        tenant_id=context.tenant_id,
+                        actor_id=context.actor_id,
+                        case_id=case_id,
+                        original_name=original_name,
+                        media_type=media_type,
+                        idempotency_key=key,
+                        input_kind=kind,
+                        input_state=InputState.FAILED,
+                        failure_code="PERSISTENCE_CONFLICT",
+                        failure_detail="The input could not be committed to the case.",
+                    )
+                    results.append(
+                        _batch_input_result(
+                            index=index,
+                            original_name=original_name,
+                            kind=kind,
+                            outcome="failed" if created else "replayed",
+                            input_id=row.input_id,
+                            state=row.state,
+                            failure_code=row.failure_code,
+                            failure_detail=row.failure_detail,
+                            idempotent_replay=not created,
+                        )
+                    )
+            except SQLAlchemyError:
+                logger.exception("CEE batch input database operation failed")
+                try:
+                    row, created = service.record_failed_input(
+                        tenant_id=context.tenant_id,
+                        actor_id=context.actor_id,
+                        case_id=case_id,
+                        original_name=original_name,
+                        media_type=media_type,
+                        idempotency_key=key,
+                        input_kind=kind,
+                        input_state=InputState.FAILED,
+                        failure_code="DATABASE_OPERATION_FAILED",
+                        failure_detail="The input could not be committed because the database operation failed.",
+                    )
+                except SQLAlchemyError:
+                    logger.exception("CEE could not persist the failed input outcome")
+                    results.append(
+                        _batch_input_result(
+                            index=index,
+                            original_name=original_name,
+                            kind=kind,
+                            outcome="failed",
+                            failure_code="DATABASE_UNAVAILABLE",
+                            failure_detail="The database could not record this input outcome.",
+                        )
+                    )
+                else:
+                    results.append(
+                        _batch_input_result(
+                            index=index,
+                            original_name=original_name,
+                            kind=kind,
+                            outcome="failed" if created else "replayed",
+                            input_id=row.input_id,
+                            state=row.state,
+                            failure_code=row.failure_code,
+                            failure_detail=row.failure_detail,
+                            idempotent_replay=not created,
+                        )
+                    )
+            except (ArtifactIntegrityError, OSError):
+                logger.exception("CEE batch input artifact storage failed")
+                row, created = service.record_failed_input(
+                    tenant_id=context.tenant_id,
+                    actor_id=context.actor_id,
+                    case_id=case_id,
+                    original_name=original_name,
+                    media_type=media_type,
+                    idempotency_key=key,
+                    input_kind=kind,
+                    input_state=InputState.FAILED,
+                    failure_code="ARTIFACT_STORAGE_FAILURE",
+                    failure_detail="The original file could not be stored.",
+                )
+                if created:
+                    outcome = "failed"
+                elif row.state in {InputState.REJECTED.value, InputState.FAILED.value}:
+                    outcome = "replayed"
+                else:
+                    outcome = "conflict"
+                results.append(
+                    _batch_input_result(
+                        index=index,
+                        original_name=original_name,
+                        kind=kind,
+                        outcome=outcome,
+                        input_id=row.input_id,
+                        state=row.state,
+                        failure_code=row.failure_code or "ARTIFACT_STORAGE_FAILURE",
+                        failure_detail=row.failure_detail or "The original file could not be stored.",
+                        idempotent_replay=not created,
+                    )
+                )
+            finally:
+                await upload.close()
+
+        outcomes = [item["outcome"] for item in results]
+        summary = {
+            "total": len(results),
+            "acquired": sum(
+                result["state"] == InputState.ACQUIRED.value
+                for result in results
+            ),
+            "rejected": sum(item == "rejected" for item in outcomes),
+            "failed": sum(item == "failed" for item in outcomes),
+            "conflicts": sum(item == "conflict" for item in outcomes),
+            "replayed": sum(item == "replayed" for item in outcomes),
+        }
+        return {"case_id": case_id, "summary": summary, "results": results}
+
+    @app.get("/cases/{case_id}/inputs")
+    def list_inputs(
+        case_id: str,
+        limit: int = 100,
+        context: RequestContext = Depends(current_context),
+    ) -> list[dict[str, Any]]:
+        try:
+            rows = service.list_inputs(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                limit=limit,
+            )
+        except CaseNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="case not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return [
+            {
+                "input_id": input_row.input_id,
+                "case_id": input_row.case_id,
+                "kind": input_row.kind,
+                "original_name": input_row.original_name,
+                "declared_media_type": input_row.declared_media_type,
+                "state": input_row.state,
+                "failure_code": input_row.failure_code,
+                "failure_detail": input_row.failure_detail,
+                "submitted_at": input_row.submitted_at,
+                "artifact_id": artifact.artifact_id if artifact else None,
+                "sha256": artifact.artifact_sha256 if artifact else None,
+                "byte_length": artifact.byte_length if artifact else None,
+            }
+            for input_row, artifact in rows
+        ]
 
     @app.get("/cases/{case_id}/inputs/{input_id}")
     def get_input(

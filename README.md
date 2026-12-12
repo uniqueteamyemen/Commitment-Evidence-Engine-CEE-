@@ -1,6 +1,6 @@
 # Commitment Evidence Engine
 
-**Status:** v0.2 development platform slice: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/file-intake API, local artifact storage, MySQL artifact metadata, verified file retrieval, and a minimal React upload/download screen. Durable worker, multi-source acquisition, extraction, evidence review, full profile execution, and production identity remain under construction.  
+**Status:** v0.2 development platform: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/input API, local artifact storage, MySQL artifact metadata, verified original-file retrieval, and the durable MySQL-backed worker. Phase C1 adds multi-file local intake and CSV/XLSX/JSON registration while preserving originals; URL/Sitemap acquisition, format extraction, evidence review, full profile execution, and production identity remain under construction.  
 **Working name:** Commitment Evidence Engine (CEE)
 
 CEE is a deterministic evidence and assessment platform. It helps professionals and organizations reconcile claims with the records and evidence that support them, identify discrepancies and missing support, and preserve the source and calculation behind each result.

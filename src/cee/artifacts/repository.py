@@ -90,6 +90,69 @@ class ArtifactRepository:
                 )
             ).scalar_one_or_none()
 
+    def get_input_by_idempotency_key(
+        self, *, tenant_id: str, case_id: str, idempotency_key: str
+    ) -> CaseInputRow | None:
+        with self._session_factory() as session:
+            return session.execute(
+                select(CaseInputRow).where(
+                    CaseInputRow.tenant_id == tenant_id,
+                    CaseInputRow.case_id == case_id,
+                    CaseInputRow.idempotency_key == idempotency_key,
+                )
+            ).scalar_one_or_none()
+
+    def create_input_record(self, *, input_row: CaseInputRow) -> CaseInputRow:
+        """Persist an input outcome that has no artifact (for rejected/failed intake)."""
+        with self._session_factory() as session, session.begin():
+            case = session.execute(
+                select(CaseRow.case_id).where(
+                    CaseRow.tenant_id == input_row.tenant_id,
+                    CaseRow.case_id == input_row.case_id,
+                )
+            ).scalar_one_or_none()
+            if case is None:
+                raise LookupError("case is not available in the scoped tenant")
+            session.add(input_row)
+            session.flush()
+            return input_row
+
+    def list_inputs(
+        self, *, tenant_id: str, case_id: str, limit: int = 100
+    ) -> list[tuple[CaseInputRow, ArtifactRow | None]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 250:
+            raise ValueError("limit must be between 1 and 250")
+        with self._session_factory() as session:
+            case = session.execute(
+                select(CaseRow.case_id).where(
+                    CaseRow.tenant_id == tenant_id,
+                    CaseRow.case_id == case_id,
+                )
+            ).scalar_one_or_none()
+            if case is None:
+                return []
+            inputs = session.execute(
+                select(CaseInputRow)
+                .where(
+                    CaseInputRow.tenant_id == tenant_id,
+                    CaseInputRow.case_id == case_id,
+                )
+                .order_by(CaseInputRow.submitted_at.desc(), CaseInputRow.input_id)
+                .limit(limit)
+            ).scalars().all()
+            return [
+                (
+                    input_row,
+                    self._artifact_for_input(
+                        session,
+                        tenant_id=tenant_id,
+                        case_id=case_id,
+                        input_id=input_row.input_id,
+                    ),
+                )
+                for input_row in inputs
+            ]
+
     @staticmethod
     def _artifact_for_input(
         session: Session,

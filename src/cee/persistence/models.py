@@ -108,6 +108,8 @@ class CaseInputRow(Base):
     declared_media_type: Mapped[str | None] = mapped_column(String(160), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
+    failure_code: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PipelineJobRow(Base):
