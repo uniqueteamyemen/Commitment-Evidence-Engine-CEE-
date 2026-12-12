@@ -91,10 +91,7 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
             ("files", (filename, body, media_type))
             for filename, body, media_type in entries
         ]
-        data = (
-            [("idempotency_keys", key) for key in keys]
-            if keys is not None else None
-        )
+        data = {"idempotency_keys": keys} if keys is not None else None
         return (client or self.client).post(
             f"/cases/{case_id}/inputs/batch",
             data=data,
