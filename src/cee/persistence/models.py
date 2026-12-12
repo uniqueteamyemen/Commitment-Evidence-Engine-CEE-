@@ -119,6 +119,7 @@ class PipelineJobRow(Base):
         ),
         Index("ix_jobs_claim", "state", "stage", "created_at", "job_id"),
         Index("ix_jobs_expired_lease", "state", "lease_expires_at"),
+        Index("ix_jobs_available_claim", "state", "available_at", "created_at", "job_id"),
         _TABLE_OPTIONS,
     )
 
@@ -136,7 +137,15 @@ class PipelineJobRow(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    available_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     failure_code: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    last_error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    checkpoint_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ArtifactRow(Base):
