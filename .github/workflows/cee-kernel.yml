@@ -101,9 +101,15 @@ jobs:
           {
             echo "## Exact protected v0.1 file inventory"
             echo
-            echo "| Path | Archived-file SHA-256 |"
-            echo "|---|---|"
-            while IFS=        id: compile
+            echo "Each line lists a repository-relative path and archived-file SHA-256 (tab-separated)."
+            cat "$manifest_file"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Exact protected-file inventory (path and SHA-256):"
+          cat "$manifest_file"
+
+      - name: Compile readable source and tests
+        id: compile
         run: python -m compileall -q src tests examples
 
       - name: Run unit tests
