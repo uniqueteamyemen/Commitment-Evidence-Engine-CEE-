@@ -140,6 +140,7 @@ def create_app(
     max_upload_bytes: int = 25 * 1024 * 1024,
     orphan_grace_period_seconds: float = 300.0,
     orphan_reconcile_interval_seconds: float = 60.0,
+    shutdown_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Compose the application services and expose the stable HTTP contract."""
     if orphan_reconcile_interval_seconds <= 0:
@@ -196,6 +197,8 @@ def create_app(
             reconcile_stop.set()
             if reconcile_thread is not None:
                 reconcile_thread.join(timeout=5)
+            if shutdown_callback is not None:
+                shutdown_callback()
 
     app = FastAPI(
         title="Commitment Evidence Engine API",
@@ -400,6 +403,6 @@ def create_app_from_env() -> FastAPI:
         orphan_grace_period_seconds=float(
             os.environ.get("CEE_ORPHAN_GRACE_PERIOD_SECONDS", "300")
         ),
+        shutdown_callback=engine.dispose,
     )
-    app.router.on_shutdown.append(engine.dispose)
     return app
