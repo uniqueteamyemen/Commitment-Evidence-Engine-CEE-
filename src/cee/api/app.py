@@ -1,17 +1,16 @@
-"""HTTP application boundary for cases and file intake.
+"""HTTP application boundary for CEE cases and artifact intake.
 
 Tenant and actor identity are injected by a trusted server-side context provider.
-The API never trusts a tenant identifier from request bodies or query strings.
+The API is transport-only for artifact behavior: SQL transactions, byte integrity,
+deduplication, and idempotency are owned by artifact product layers.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import os
 from pathlib import Path
-import tempfile
 from typing import Any, Callable
 from urllib.parse import quote
 from uuid import uuid4
@@ -20,17 +19,21 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
-from ..persistence.database import build_engine, build_session_factory
-from ..persistence.models import (
-    ArtifactRow,
-    CaseInputRow,
-    CaseRow,
-    InputArtifactRow,
-    TenantRow,
+from ..artifacts import (
+    ArtifactIntakeService,
+    ArtifactIntegrityError,
+    ArtifactNotFoundError,
+    ArtifactRepository,
+    ArtifactStore,
+    CaseNotFoundError,
+    EmptyArtifactError,
+    IdempotencyConflictError,
+    UploadConflictError,
+    UploadTooLargeError,
 )
+from ..persistence.database import build_engine, build_session_factory
+from ..persistence.models import CaseRow, TenantRow
 from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage
 
 
@@ -84,69 +87,42 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _artifact_for_input(
-    session: Session, *, tenant_id: str, case_id: str, input_id: str
-) -> ArtifactRow | None:
-    link = session.execute(
-        select(InputArtifactRow).where(
-            InputArtifactRow.tenant_id == tenant_id,
-            InputArtifactRow.case_id == case_id,
-            InputArtifactRow.input_id == input_id,
-        )
-    ).scalar_one_or_none()
-    if link is None:
-        return None
-    return session.execute(
-        select(ArtifactRow).where(
-            ArtifactRow.tenant_id == tenant_id,
-            ArtifactRow.case_id == case_id,
-            ArtifactRow.artifact_id == link.artifact_id,
-        )
-    ).scalar_one_or_none()
-
-
-def _upload_response(
-    input_row: CaseInputRow,
-    artifact: ArtifactRow,
-    *,
-    duplicate: bool,
-    idempotent_replay: bool = False,
-) -> dict[str, Any]:
-    return {
-        "input_id": input_row.input_id,
-        "case_id": input_row.case_id,
-        "artifact_id": artifact.artifact_id,
-        "original_name": input_row.original_name or "",
-        "media_type": artifact.media_type,
-        "byte_length": artifact.byte_length,
-        "sha256": artifact.artifact_sha256,
-        "duplicate": duplicate,
-        "idempotent_replay": idempotent_replay,
-    }
-
-
 def create_app(
     *,
     session_factory: Any,
-    storage: ArtifactStorage,
+    storage: ArtifactStorage | ArtifactStore,
     context_provider: Callable[[], RequestContext],
     max_upload_bytes: int = 25 * 1024 * 1024,
 ) -> FastAPI:
-    """Create an API app with explicit database, storage, and identity boundaries."""
+    """Create the API using explicit persistence, storage, and identity boundaries."""
     if max_upload_bytes <= 0:
         raise ValueError("max_upload_bytes must be positive")
+
+    artifact_store = storage if isinstance(storage, ArtifactStore) else ArtifactStore(storage)
+    artifact_repository = ArtifactRepository(session_factory)
+    artifact_service = ArtifactIntakeService(
+        artifact_repository,
+        artifact_store,
+        max_upload_bytes=max_upload_bytes,
+    )
 
     app = FastAPI(
         title="Commitment Evidence Engine API",
         version="0.1.0",
         description="Tenant-scoped case and evidence-file intake API.",
     )
+    app.state.artifact_store = artifact_store
+    app.state.artifact_repository = artifact_repository
+    app.state.artifact_service = artifact_service
 
     def current_context() -> RequestContext:
         try:
             context = context_provider()
         except Exception as exc:
-            raise HTTPException(status_code=401, detail="trusted request identity unavailable") from exc
+            raise HTTPException(
+                status_code=401,
+                detail="trusted request identity unavailable",
+            ) from exc
         if not isinstance(context, RequestContext):
             raise HTTPException(status_code=500, detail="invalid request context provider")
         return context
@@ -223,218 +199,39 @@ def create_app(
         idempotency_key: str | None = Form(default=None, max_length=160),
         context: RequestContext = Depends(current_context),
     ) -> dict[str, Any]:
-        original_name = (file.filename or "upload.bin").replace("\\", "/").rsplit("/", 1)[-1]
-        original_name = original_name.replace("\r", "").replace("\n", "").strip()[:512]
-        if not original_name:
-            original_name = "upload.bin"
+        original_name = (
+            (file.filename or "upload.bin")
+            .replace("\\", "/")
+            .rsplit("/", 1)[-1]
+            .replace("\r", "")
+            .replace("\n", "")
+            .strip()[:512]
+            or "upload.bin"
+        )
         media_type = (file.content_type or "application/octet-stream")[:160]
-        key = idempotency_key.strip() if idempotency_key else None
-        if key == "":
-            key = None
-
-        spool = tempfile.SpooledTemporaryFile(max_size=5 * 1024 * 1024, mode="w+b")
-        digest = hashlib.sha256()
-        byte_length = 0
         try:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                byte_length += len(chunk)
-                if byte_length > max_upload_bytes:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"file exceeds maximum size of {max_upload_bytes} bytes",
-                    )
-                digest.update(chunk)
-                spool.write(chunk)
-            if byte_length == 0:
-                raise HTTPException(status_code=422, detail="empty files are not accepted")
-            spool.seek(0)
-            sha256 = digest.hexdigest()
-
-            with session_factory() as session:
-                case = session.execute(
-                    select(CaseRow).where(
-                        CaseRow.tenant_id == context.tenant_id,
-                        CaseRow.case_id == case_id,
-                    )
-                ).scalar_one_or_none()
-                if case is None:
-                    raise HTTPException(status_code=404, detail="case not found")
-
-                if key:
-                    previous = session.execute(
-                        select(CaseInputRow).where(
-                            CaseInputRow.tenant_id == context.tenant_id,
-                            CaseInputRow.case_id == case_id,
-                            CaseInputRow.idempotency_key == key,
-                        )
-                    ).scalar_one_or_none()
-                    if previous is not None:
-                        previous_artifact = _artifact_for_input(
-                            session,
-                            tenant_id=context.tenant_id,
-                            case_id=case_id,
-                            input_id=previous.input_id,
-                        )
-                        if previous_artifact is None:
-                            raise HTTPException(status_code=409, detail="idempotent input has no artifact")
-                        if previous_artifact.artifact_sha256 != sha256:
-                            raise HTTPException(
-                                status_code=409,
-                                detail="idempotency key was already used with different file bytes",
-                            )
-                        return _upload_response(
-                            previous, previous_artifact,
-                            duplicate=False, idempotent_replay=True,
-                        )
-
-                existing_artifact = session.execute(
-                    select(ArtifactRow).where(
-                        ArtifactRow.tenant_id == context.tenant_id,
-                        ArtifactRow.case_id == case_id,
-                        ArtifactRow.artifact_sha256 == sha256,
-                    )
-                ).scalar_one_or_none()
-
-            input_id = f"input-{uuid4().hex}"
-            input_row = CaseInputRow(
-                input_id=input_id,
+            file.file.seek(0)
+            result = artifact_service.upload(
                 tenant_id=context.tenant_id,
+                actor_id=context.actor_id,
                 case_id=case_id,
-                submitted_by=context.actor_id,
-                kind="file",
-                submitted_at=_now(),
+                source=file.file,
                 original_name=original_name,
-                declared_media_type=media_type,
-                idempotency_key=key,
-                state="acquired",
+                media_type=media_type,
+                idempotency_key=idempotency_key,
             )
-
-            if existing_artifact is not None:
-                with session_factory() as session, session.begin():
-                    session.add(input_row)
-                    session.flush()
-                    session.add(InputArtifactRow(
-                        tenant_id=context.tenant_id,
-                        case_id=case_id,
-                        input_id=input_id,
-                        artifact_id=existing_artifact.artifact_id,
-                        relation_kind="duplicate_of_existing",
-                        linked_at=_now(),
-                    ))
-                return _upload_response(
-                    input_row, existing_artifact, duplicate=True
-                )
-
-            artifact_id = f"artifact-{uuid4().hex}"
-            tenant_storage_id = hashlib.sha256(
-                context.tenant_id.encode("utf-8")
-            ).hexdigest()
-            storage_key = (
-                f"tenants/{tenant_storage_id}/cases/{case_id}/artifacts/{artifact_id}"
-            )
-            spool.seek(0)
-            storage.put(storage_key, spool)
-            try:
-                artifact_row = ArtifactRow(
-                    artifact_id=artifact_id,
-                    tenant_id=context.tenant_id,
-                    case_id=case_id,
-                    artifact_sha256=sha256,
-                    storage_key=storage_key,
-                    artifact_kind="original_input",
-                    media_type=media_type,
-                    byte_length=byte_length,
-                    source_uri=None,
-                    source_locator={"capture": "api_upload"},
-                    parent_artifact_id=None,
-                    created_at=_now(),
-                )
-                with session_factory() as session, session.begin():
-                    # Recheck case existence inside the write transaction.
-                    case = session.execute(
-                        select(CaseRow).where(
-                            CaseRow.tenant_id == context.tenant_id,
-                            CaseRow.case_id == case_id,
-                        )
-                    ).scalar_one_or_none()
-                    if case is None:
-                        raise HTTPException(status_code=404, detail="case not found")
-                    session.add(input_row)
-                    session.add(artifact_row)
-                    session.flush()
-                    session.add(InputArtifactRow(
-                        tenant_id=context.tenant_id,
-                        case_id=case_id,
-                        input_id=input_id,
-                        artifact_id=artifact_id,
-                        relation_kind="original_input",
-                        linked_at=_now(),
-                    ))
-                return _upload_response(input_row, artifact_row, duplicate=False)
-            except IntegrityError:
-                storage.delete(storage_key)
-                # Resolve concurrent idempotent retries before the content-dedup case.
-                with session_factory() as session:
-                    if key:
-                        raced_input = session.execute(
-                            select(CaseInputRow).where(
-                                CaseInputRow.tenant_id == context.tenant_id,
-                                CaseInputRow.case_id == case_id,
-                                CaseInputRow.idempotency_key == key,
-                            )
-                        ).scalar_one_or_none()
-                        if raced_input is not None:
-                            raced_artifact = _artifact_for_input(
-                                session,
-                                tenant_id=context.tenant_id,
-                                case_id=case_id,
-                                input_id=raced_input.input_id,
-                            )
-                            if raced_artifact is not None:
-                                if raced_artifact.artifact_sha256 != sha256:
-                                    raise HTTPException(
-                                        status_code=409,
-                                        detail="idempotency key was concurrently used with different file bytes",
-                                    )
-                                return _upload_response(
-                                    raced_input,
-                                    raced_artifact,
-                                    duplicate=False,
-                                    idempotent_replay=True,
-                                )
-                    # A concurrent request may have inserted the same digest first.
-                    winner = session.execute(
-                        select(ArtifactRow).where(
-                            ArtifactRow.tenant_id == context.tenant_id,
-                            ArtifactRow.case_id == case_id,
-                            ArtifactRow.artifact_sha256 == sha256,
-                        )
-                    ).scalar_one_or_none()
-                if winner is None:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="upload conflicts with an existing input or database constraint",
-                    )
-                with session_factory() as session, session.begin():
-                    session.add(input_row)
-                    session.flush()
-                    session.add(InputArtifactRow(
-                        tenant_id=context.tenant_id,
-                        case_id=case_id,
-                        input_id=input_id,
-                        artifact_id=winner.artifact_id,
-                        relation_kind="duplicate_of_existing",
-                        linked_at=_now(),
-                    ))
-                return _upload_response(input_row, winner, duplicate=True)
-            except BaseException:
-                storage.delete(storage_key)
-                raise
+            return result.as_dict()
+        except CaseNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="case not found") from exc
+        except EmptyArtifactError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except UploadTooLargeError as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except UploadConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         finally:
-            spool.close()
             await file.close()
 
     @app.get("/cases/{case_id}/inputs/{input_id}")
@@ -443,25 +240,14 @@ def create_app(
         input_id: str,
         context: RequestContext = Depends(current_context),
     ) -> dict[str, Any]:
-        with session_factory() as session:
-            input_row = session.execute(
-                select(CaseInputRow).where(
-                    CaseInputRow.tenant_id == context.tenant_id,
-                    CaseInputRow.case_id == case_id,
-                    CaseInputRow.input_id == input_id,
-                )
-            ).scalar_one_or_none()
-            if input_row is None:
-                raise HTTPException(status_code=404, detail="input not found")
-            artifact = _artifact_for_input(
-                session,
+        try:
+            return artifact_service.get_input(
                 tenant_id=context.tenant_id,
                 case_id=case_id,
                 input_id=input_id,
-            )
-            if artifact is None:
-                raise HTTPException(status_code=404, detail="input artifact not found")
-        return _upload_response(input_row, artifact, duplicate=False)
+            ).as_dict()
+        except ArtifactNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="input not found") from exc
 
     @app.get("/cases/{case_id}/artifacts/{artifact_id}")
     def get_artifact_metadata(
@@ -469,20 +255,18 @@ def create_app(
         artifact_id: str,
         context: RequestContext = Depends(current_context),
     ) -> dict[str, Any]:
-        with session_factory() as session:
-            artifact = session.execute(
-                select(ArtifactRow).where(
-                    ArtifactRow.tenant_id == context.tenant_id,
-                    ArtifactRow.case_id == case_id,
-                    ArtifactRow.artifact_id == artifact_id,
-                )
-            ).scalar_one_or_none()
-        if artifact is None:
-            raise HTTPException(status_code=404, detail="artifact not found")
+        try:
+            artifact = artifact_service.get_artifact(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                artifact_id=artifact_id,
+            )
+        except ArtifactNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="artifact not found") from exc
         return {
             "artifact_id": artifact.artifact_id,
             "case_id": artifact.case_id,
-            "sha256": artifact.artifact_sha256,
+            "sha256": artifact.sha256,
             "byte_length": artifact.byte_length,
             "media_type": artifact.media_type,
             "artifact_kind": artifact.artifact_kind,
@@ -495,65 +279,23 @@ def create_app(
         artifact_id: str,
         context: RequestContext = Depends(current_context),
     ) -> StreamingResponse:
-        with session_factory() as session:
-            artifact = session.execute(
-                select(ArtifactRow).where(
-                    ArtifactRow.tenant_id == context.tenant_id,
-                    ArtifactRow.case_id == case_id,
-                    ArtifactRow.artifact_id == artifact_id,
-                )
-            ).scalar_one_or_none()
-            input_row = session.execute(
-                select(CaseInputRow)
-                .join(
-                    InputArtifactRow,
-                    (CaseInputRow.tenant_id == InputArtifactRow.tenant_id)
-                    & (CaseInputRow.case_id == InputArtifactRow.case_id)
-                    & (CaseInputRow.input_id == InputArtifactRow.input_id),
-                )
-                .where(
-                    InputArtifactRow.tenant_id == context.tenant_id,
-                    InputArtifactRow.case_id == case_id,
-                    InputArtifactRow.artifact_id == artifact_id,
-                )
-                .order_by(CaseInputRow.submitted_at, CaseInputRow.input_id)
-            ).scalars().first()
-        if artifact is None:
-            raise HTTPException(status_code=404, detail="artifact not found")
         try:
-            source = storage.open(artifact.storage_key)
+            artifact, original_name, source = artifact_service.open_artifact_content(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                artifact_id=artifact_id,
+            )
+        except ArtifactNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="artifact not found") from exc
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=410, detail="stored artifact is unavailable") from exc
-
-        # Verify the stored object before sending any response bytes. The
-        # storage contract returns a seekable binary stream so the same opened
-        # object can be rewound after verification (avoiding a second-open race).
-        retrieved_digest = hashlib.sha256()
-        retrieved_length = 0
-        try:
-            while True:
-                block = source.read(1024 * 1024)
-                if not block:
-                    break
-                retrieved_length += len(block)
-                retrieved_digest.update(block)
-            if (
-                retrieved_length != artifact.byte_length
-                or retrieved_digest.hexdigest() != artifact.artifact_sha256
-            ):
-                source.close()
-                raise HTTPException(
-                    status_code=500,
-                    detail="stored artifact failed integrity verification",
-                )
-            source.seek(0)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            source.close()
+            raise HTTPException(
+                status_code=410,
+                detail="stored artifact is unavailable",
+            ) from exc
+        except ArtifactIntegrityError as exc:
             raise HTTPException(
                 status_code=500,
-                detail="stored artifact could not be verified",
+                detail="stored artifact failed integrity verification",
             ) from exc
 
         def chunks():
@@ -566,13 +308,11 @@ def create_app(
             finally:
                 source.close()
 
-        filename = quote(
-            input_row.original_name if input_row and input_row.original_name else "download"
-        )
+        filename = quote(original_name or "download")
         headers = {
             "Content-Length": str(artifact.byte_length),
             "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
-            "ETag": f'"{artifact.artifact_sha256}"',
+            "ETag": f'"{artifact.sha256}"',
         }
         return StreamingResponse(chunks(), media_type=artifact.media_type, headers=headers)
 
@@ -607,17 +347,22 @@ def create_app_from_env() -> FastAPI:
             select(TenantRow).where(TenantRow.tenant_id == tenant_id)
         ).scalar_one_or_none()
         if tenant is None:
-            session.add(TenantRow(
-                tenant_id=tenant_id,
-                name=tenant_name[:200],
-                created_at=_now(),
-            ))
+            session.add(
+                TenantRow(
+                    tenant_id=tenant_id,
+                    name=tenant_name[:200],
+                    created_at=_now(),
+                )
+            )
 
     storage_root = os.environ.get("CEE_ARTIFACT_ROOT", ".cee-data/artifacts")
     app = create_app(
         session_factory=session_factory,
         storage=LocalFilesystemArtifactStorage(Path(storage_root)),
-        context_provider=lambda: RequestContext(tenant_id=tenant_id, actor_id=actor_id),
+        context_provider=lambda: RequestContext(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+        ),
     )
     app.add_event_handler("shutdown", engine.dispose)
     return app

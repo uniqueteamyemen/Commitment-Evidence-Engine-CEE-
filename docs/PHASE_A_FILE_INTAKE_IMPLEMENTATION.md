@@ -1,94 +1,48 @@
-# Phase A — Case and File Intake API
+# Phase A — Layered artifact intake implementation
 
-This increment implements the first usable backend slice from the platform execution plan.
+**Status: OPEN — NOT CLOSED.**
 
-## What is included
+The product file-intake slice is merged into main, but Phase A remains open until the implementation and evidence below pass on the current pull request.
 
-- Tenant-scoped case creation and listing.
-- Multipart file upload with a bounded size and spooled request buffer.
-- Provider-neutral artifact storage contract and atomic local filesystem adapter.
-- SHA-256 and byte-length metadata persisted in MySQL.
-- Input-to-artifact relationship persistence.
-- Case-scoped duplicate detection: repeated bytes create a new input/submission record linked to the existing artifact instead of storing a second copy.
-- Idempotency-key replay: the same key and same bytes return the existing submission; reusing the key with different bytes returns HTTP 409.
-- Tenant-scoped input and artifact metadata retrieval.
-- Streamed artifact download, with tenant/case scoping applied before storage access and a byte-length/SHA-256 verification pass before any response bytes are sent.
-- Temporary-file cleanup on failed database writes and atomic replacement inside the local storage adapter.
+## Product boundaries
 
-## API
-
-| Method | Path | Purpose |
+| Layer | Responsibility | Product path |
 |---|---|---|
-| GET | `/health` | API health |
-| POST | `/cases` | Create a case for the authenticated tenant |
-| GET | `/cases` | List cases for the authenticated tenant |
-| POST | `/cases/{case_id}/inputs` | Upload one file as multipart field `file`; optional form field `idempotency_key` |
-| GET | `/cases/{case_id}/inputs/{input_id}` | Read a registered input and its artifact metadata |
-| GET | `/cases/{case_id}/artifacts/{artifact_id}` | Read artifact metadata |
-| GET | `/cases/{case_id}/artifacts/{artifact_id}/content` | Download artifact bytes |
+| Storage adapter | Atomic local filesystem operations and path containment | src/cee/storage/ |
+| Artifact store | Captured-byte metadata verification on write and complete verification before returning a stream | src/cee/artifacts/store.py |
+| Artifact repository | Tenant/case-scoped MySQL queries and transactions for artifacts, inputs, and links | src/cee/artifacts/repository.py |
+| Artifact intake service | Upload bounds, digest capture, content-addressed key generation, deduplication, idempotency, storage/persistence coordination | src/cee/artifacts/service.py |
+| HTTP API | Authentication context, request parsing, status mapping, and response streaming | src/cee/api/app.py |
 
-The upload response includes `input_id`, `artifact_id`, `sha256`, `byte_length`, `duplicate`, and `idempotent_replay`.
+The public API paths remain unchanged. The API delegates artifact operations to the intake service rather than performing artifact SQL queries or storage orchestration itself.
 
-## Local development
+## Content addressing and interruption recovery
 
-Install the backend extra:
+The artifact key is derived from the trusted tenant namespace, case namespace, and captured SHA-256 digest. The original filename is metadata only and never participates in a storage path.
 
-```bash
-python -m pip install -e ".[backend]"
-alembic upgrade head
-```
+This produces a deterministic object key for a given byte sequence within the tenant/case scope. If a process exits after the physical byte write but before the MySQL transaction commits, an identical retry addresses the same object. The store verifies the object, and the service can complete the missing relational transaction without creating another blob.
 
-Set the local development environment (example values only):
+A filesystem write and a MySQL transaction are not one distributed atomic transaction. An interruption can leave a content-addressed object without an artifact row. The retry path is recoverable and covered by an integration test; a background orphan garbage collector/reconciliation worker is not part of this increment.
 
-```bash
-export CEE_ENVIRONMENT=development
-export CEE_DATABASE_URL='mysql+pymysql://user:password@127.0.0.1:3306/cee'
-export CEE_DEV_TENANT_ID='local-tenant'
-export CEE_DEV_ACTOR_ID='local-developer'
-export CEE_ARTIFACT_ROOT='.cee-data/artifacts'
-uvicorn cee.api.app:create_app_from_env --factory --reload
-```
+## Integrity contract
 
-The development factory creates the configured development tenant when it does not exist. The API is then available at `http://127.0.0.1:8000`; its OpenAPI UI is at `/docs`.
+- Upload computes SHA-256 and byte length from the incoming bytes.
+- ArtifactStore.put verifies the stored object against both values before the repository persists its metadata.
+- Retrieval opens one stream, checks the complete byte length and SHA-256, rewinds that same stream, and only then allows the API to send response bytes.
+- An integrity mismatch closes the stream and fails the download.
 
-## Identity and tenancy boundary
+SHA-256 here proves byte equality with the captured digest. It does not prove author identity, pre-capture authenticity, or semantic equivalence.
 
-`create_app` requires a server-side `context_provider` that supplies a verified `RequestContext`. Request bodies, form fields, and query strings cannot choose the tenant.
+## Test evidence added
 
-`create_app_from_env` is intentionally restricted to `CEE_ENVIRONMENT=development`; it uses a fixed tenant and actor configured by the server environment. It is not a production authentication system. Production must inject an authentication and tenant-membership provider before exposing the API.
+- tests/artifacts/test_store.py calls the product store directly for verified writes, verified reads, and corruption rejection.
+- tests/integration/test_artifact_layers_mysql.py calls the product service, repository, and store directly against the MySQL integration database. It covers tenant/case scoping, one-artifact deduplication, submission history, idempotency replay/conflict, storage-write failure, and recovery after a relational commit failure.
+- tests/integration/test_file_intake_process_restart.py launches separate Uvicorn OS processes using the same MySQL database and persistent artifact root. It verifies upload, process termination, fresh-process retrieval, exact bytes, size, and SHA-256. A second scenario terminates a child process after the blob write and before metadata persistence, then verifies that a fresh API process can retry and recover the same content-addressed object.
+- Existing tests/integration/test_file_intake_api.py remains unchanged and continues to cover the public API and MySQL boundary: API upload, exact download, deduplication, idempotency, cross-tenant isolation, size limits, and corruption rejection.
+- Existing tests/test_storage.py remains unchanged.
 
-## Storage and duplicate semantics
+The GitHub Actions MySQL workflow runs direct artifact-store tests and the complete MySQL integration suite, including the process restart tests, then runs migration parity checks.
 
-The local adapter writes under a configured root using an atomic temporary-file replacement. Storage keys are generated by the server, and the tenant namespace is derived from a SHA-256 digest of the trusted tenant identifier. User-supplied filenames are metadata only and are never used as storage paths.
+## Closure rule
 
-Deduplication is scoped to `(tenant_id, case_id, artifact_sha256)`. Two submissions of identical bytes within the same case retain separate `case_inputs` records and link to one `artifacts` row. Different cases or tenants do not share the artifact.
-
-A digest proves byte-level identity against the captured bytes. It does not prove who authored the file, whether a paper/web source was altered before capture, or whether two files are semantically equivalent.
-
-## Known boundary of this increment
-
-- No production authentication/session or tenant-membership service is included.
-- No object-storage provider is selected.
-- The API/worker do not yet have a reconciliation process for a process crash between writing artifact bytes and committing their database metadata.
-- The minimal React upload screen is not included in this backend increment; frontend work follows the API contract.
-- Multi-file intake, URL/Sitemap acquisition, extraction, and worker processing remain later phases.
-
-## Verification
-
-The MySQL integration workflow exercises case creation, upload, metadata, exact-byte download, same-case deduplication, idempotent replay, tenant-scoped 404 behavior, upload size rejection, and refusal to download an artifact whose stored bytes no longer match its captured digest. Existing kernel and migration checks remain in place.
-
-## Minimal React screen
-
-The initial React 19/TypeScript/Vite/Tailwind client is in `frontend/`. It lists cases, creates a case, uploads one file, displays the captured digest, and downloads the original through the same tenant-scoped API.
-
-Run it in a second terminal after starting the API:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Vite proxies `/api/*` to the local FastAPI service. The browser does not send a tenant selector; the server context provider remains authoritative.
-
-The frontend build is checked by `.github/workflows/cee-frontend.yml`.
+Do not mark Phase A complete based on the merge of PR #7, the existence of these tests, or a workflow run from an older commit. Close the phase only after all required tests have passed on the exact corrective PR head SHA and the five product acceptance conditions in AGENTS.md have been assessed against the resulting implementation.

@@ -7,7 +7,11 @@ on:
       - "alembic.ini"
       - "migrations/**"
       - "pyproject.toml"
+      - "src/cee/api/**"
+      - "src/cee/artifacts/**"
       - "src/cee/persistence/**"
+      - "src/cee/storage/**"
+      - "tests/artifacts/**"
       - "tests/integration/**"
   push:
     branches: ["main"]
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   mysql-integration:
-    name: MySQL schema, migration, and tenant-boundary tests
+    name: MySQL persistence, artifact layers, and process restart
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -54,7 +58,10 @@ jobs:
       - name: Apply database migrations
         run: alembic upgrade head
 
-      - name: Run MySQL integration tests
+      - name: Run direct artifact-layer tests
+        run: python -m unittest discover -s tests/artifacts -v
+
+      - name: Run MySQL artifact, API, and process-restart integration tests
         run: python -m unittest discover -s tests/integration -v
 
       - name: Verify model and migration parity
