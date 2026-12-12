@@ -270,26 +270,24 @@ class PipelineJobRepository:
             or lease_seconds < 1
         ):
             raise ValueError("lease_seconds must be a positive integer")
-        moment = _now(now)
-
-        eligible = or_(
-            and_(
-                PipelineJobRow.state == JobState.QUEUED.value,
-                or_(
-                    PipelineJobRow.available_at.is_(None),
-                    PipelineJobRow.available_at <= moment,
-                ),
-            ),
-            and_(
-                PipelineJobRow.state == JobState.RUNNING.value,
-                PipelineJobRow.lease_expires_at <= moment,
-            ),
-        )
-
         # Commit terminal state transitions before looking for another batch.
         # Otherwise a scan cap followed by an exception can roll back every
         # finalized row and permanently starve later claimable jobs.
         while True:
+            moment = _now(now)
+            eligible = or_(
+                and_(
+                    PipelineJobRow.state == JobState.QUEUED.value,
+                    or_(
+                        PipelineJobRow.available_at.is_(None),
+                        PipelineJobRow.available_at <= moment,
+                    ),
+                ),
+                and_(
+                    PipelineJobRow.state == JobState.RUNNING.value,
+                    PipelineJobRow.lease_expires_at <= moment,
+                ),
+            )
             with self._session_factory() as session, session.begin():
                 terminalizable = session.execute(
                     select(PipelineJobRow)
@@ -327,6 +325,20 @@ class PipelineJobRepository:
                     # the next batch rather than raising inside the transaction.
                     continue
 
+            moment = _now(now)
+            eligible = or_(
+                and_(
+                    PipelineJobRow.state == JobState.QUEUED.value,
+                    or_(
+                        PipelineJobRow.available_at.is_(None),
+                        PipelineJobRow.available_at <= moment,
+                    ),
+                ),
+                and_(
+                    PipelineJobRow.state == JobState.RUNNING.value,
+                    PipelineJobRow.lease_expires_at <= moment,
+                ),
+            )
             with self._session_factory() as session, session.begin():
                 row = session.execute(
                     select(PipelineJobRow)

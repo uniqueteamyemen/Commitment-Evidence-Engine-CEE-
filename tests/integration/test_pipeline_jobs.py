@@ -165,6 +165,9 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             ])
 
         later_job = self.create_job(payload={"should_be_claimed": True})
+        # Ensure the newly created job's available_at is not in the future
+        # relative to the deterministic claim timestamp.
+        now = datetime.now(UTC) + timedelta(seconds=1)
         claimed = self.repository.claim_next(
             worker_id="worker-after-expired-batch",
             lease_seconds=60,
