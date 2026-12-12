@@ -292,7 +292,22 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
                 client=limited_client,
             )
             self.assertEqual(replay.status_code, 200, replay.text)
-            self.assertEqual(replay.json()["results"][0]["outcome"], "replayed")
+            self.assertEqual(replay.json()["results"][0]["outcome"], "conflict")
+            self.assertEqual(
+                replay.json()["results"][0]["failure_code"],
+                "IDEMPOTENCY_KEY_REUSED",
+            )
+            changed_after_rejection = self._batch_upload(
+                case_id,
+                [("different.json", b'{"different": true}', "application/json")],
+                keys=["empty-key"],
+                client=limited_client,
+            )
+            self.assertEqual(changed_after_rejection.status_code, 200, changed_after_rejection.text)
+            self.assertEqual(
+                changed_after_rejection.json()["results"][0]["outcome"],
+                "conflict",
+            )
             self.assertEqual(
                 replay.json()["results"][0]["input_id"],
                 payload["results"][1]["input_id"],
@@ -316,6 +331,7 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 200, replay.text)
         replay_results = replay.json()["results"]
         self.assertTrue(all(item["idempotent_replay"] for item in replay_results))
+        self.assertTrue(all(item["outcome"] == "replayed" for item in replay_results))
         self.assertEqual(
             [item["input_id"] for item in replay_results],
             [item["input_id"] for item in first_results],
@@ -330,7 +346,7 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
         changed_results = changed.json()["results"]
         self.assertEqual(changed_results[0]["outcome"], "conflict")
         self.assertEqual(changed_results[0]["failure_code"], "IDEMPOTENCY_KEY_REUSED")
-        self.assertEqual(changed_results[1]["outcome"], "acquired")
+        self.assertEqual(changed_results[1]["outcome"], "replayed")
         self.assertTrue(changed_results[1]["idempotent_replay"])
 
         with self.session_factory() as session:
@@ -348,6 +364,14 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
             )
         self.assertEqual(input_count, 2)
         self.assertEqual(artifact_count, 2)
+
+    def test_batch_unknown_or_foreign_case_returns_not_found(self):
+        missing = self._batch_upload(
+            "case-does-not-exist",
+            [("input.txt", b"payload", "text/plain")],
+            keys=["missing-case-key"],
+        )
+        self.assertEqual(missing.status_code, 404, missing.text)
 
     def test_batch_requires_one_unique_idempotency_key_per_file(self):
         case_id = self._create_case()
@@ -452,9 +476,16 @@ class FileIntakeApiIntegrationTests(unittest.TestCase):
                 case_a, b"attempted cross-tenant upload",
                 key="tenant-b-foreign-case", client=client_b
             )
+            batch_to_foreign_case = self._batch_upload(
+                case_a,
+                [("attempted.txt", b"attempted cross-tenant upload", "text/plain")],
+                keys=["tenant-b-foreign-batch"],
+                client=client_b,
+            )
             self.assertEqual(metadata.status_code, 404)
             self.assertEqual(content.status_code, 404)
             self.assertEqual(upload_to_foreign_case.status_code, 404)
+            self.assertEqual(batch_to_foreign_case.status_code, 404)
         finally:
             client_b.close()
 

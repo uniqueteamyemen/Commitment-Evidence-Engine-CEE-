@@ -166,8 +166,8 @@ class ArtifactRepository:
                 InputArtifactRow.tenant_id == tenant_id,
                 InputArtifactRow.case_id == case_id,
                 InputArtifactRow.input_id == input_id,
-            )
-        ).scalar_one_or_none()
+            ).order_by(InputArtifactRow.linked_at, InputArtifactRow.artifact_id)
+        ).scalars().first()
         if link is None:
             return None
         return session.execute(

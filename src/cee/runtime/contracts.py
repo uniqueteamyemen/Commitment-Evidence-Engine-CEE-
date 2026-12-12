@@ -74,6 +74,10 @@ class InputState(str, Enum):
     PROCESSING = "processing"
     ACQUIRED = "acquired"
     PARTIAL = "partial"
+    EMPTY = "empty"
+    BLOCKED = "blocked"
+    UNAVAILABLE = "unavailable"
+    UNSUPPORTED = "unsupported"
     FAILED = "failed"
     REJECTED = "rejected"
     CANCELLED = "cancelled"
@@ -140,7 +144,7 @@ class InputRegistration:
     input_id: str
     case_id: str
     submitted_by: str
-    kind: InputKind
+    kind: InputKind | str
     submitted_at: datetime | str
     original_name: str | None = None
     source_uri: str | None = None
@@ -151,7 +155,20 @@ class InputRegistration:
     def __post_init__(self) -> None:
         for name in ("input_id", "case_id", "submitted_by"):
             _require_text(getattr(self, name), f"input.{name}")
-        object.__setattr__(self, "kind", _coerce_enum(self.kind, InputKind, "input.kind"))
+        raw_kind = (
+            self.kind.value if isinstance(self.kind, InputKind)
+            else _require_text(self.kind, "input.kind")
+        )
+        if len(raw_kind) > 64:
+            raise RuntimeContractError("input.kind must contain at most 64 characters")
+        normalized_kind = raw_kind.strip().lower()
+        if not normalized_kind:
+            raise RuntimeContractError("input.kind must be non-empty")
+        object.__setattr__(
+            self,
+            "kind",
+            InputKind(normalized_kind) if normalized_kind in {item.value for item in InputKind} else normalized_kind,
+        )
         object.__setattr__(self, "state", _coerce_enum(self.state, InputState, "input.state"))
         object.__setattr__(self, "submitted_at", parse_timestamp(self.submitted_at, "input.submitted_at"))
 
@@ -162,24 +179,26 @@ class InputRegistration:
         if self.idempotency_key is not None:
             _require_text(self.idempotency_key, "input.idempotency_key")
 
-        if self.kind in {InputKind.FILE, InputKind.STRUCTURED_DATA}:
+        if normalized_kind in {InputKind.FILE.value, InputKind.STRUCTURED_DATA.value}:
             if self.original_name is None or not self.original_name.strip():
                 raise RuntimeContractError("file and structured inputs require original_name")
             if self.source_uri is not None:
                 raise RuntimeContractError("file and structured inputs cannot carry source_uri")
         else:
             if self.source_uri is None:
-                raise RuntimeContractError("URL and sitemap inputs require source_uri")
-            object.__setattr__(self, "source_uri", _validate_http_uri(self.source_uri, "input.source_uri"))
+                raise RuntimeContractError("source inputs require a non-empty source reference")
+            source_reference = _require_text(self.source_uri, "input.source_uri")
+            if len(source_reference) > 2048 or any(ord(char) < 32 or ord(char) == 127 for char in source_reference):
+                raise RuntimeContractError("input.source_uri is invalid or too long")
             if self.original_name is not None:
-                raise RuntimeContractError("URL and sitemap inputs cannot carry original_name")
+                raise RuntimeContractError("source inputs cannot carry original_name")
 
     def to_dict(self) -> dict[str, str | None]:
         return {
             "input_id": self.input_id,
             "case_id": self.case_id,
             "submitted_by": self.submitted_by,
-            "kind": self.kind.value,
+            "kind": self.kind.value if isinstance(self.kind, InputKind) else self.kind,
             "submitted_at": format_timestamp(self.submitted_at),
             "original_name": self.original_name,
             "source_uri": self.source_uri,
