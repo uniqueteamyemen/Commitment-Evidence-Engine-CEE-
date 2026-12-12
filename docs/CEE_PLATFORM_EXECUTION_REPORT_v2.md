@@ -182,11 +182,14 @@ The extractor should preserve the distinction between no content, unreadable con
 Build the common services that connect acquired material to useful evidence:
 
 - artifact and evidence registration;
+- criterion/source matching records under the versioned `criterion-source-match-v1` contract, created only after Phase C acquisition and Phase D text extraction with exact locators;
 - exact source locators and parent/child derivation links;
 - source lineage, including records that share an upstream source;
 - duplicate handling that avoids double-counting without deleting submission history;
 - normalized dates, quantities, units, currencies, identifiers, parties, and event records;
 - user-facing inspection and correction/review screens.
+
+The `criterion-source-match-v1` contract is pre-registered separately in `docs/PHASE_E_CRITERION_SOURCE_MATCH_V1.md`. Phase E owns the comparison score and evidence record; Phase F consumes those records for reporting, and Phase G only presents them.
 
 The idea of an upstream source group is useful provenance metadata. Its effect on a domain judgment belongs to the selected profile; a universal max/sum rule should not be imposed on the shared platform.
 
