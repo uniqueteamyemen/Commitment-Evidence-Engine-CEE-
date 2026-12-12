@@ -543,6 +543,91 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
             for item in observations
         ))
 
+    def test_per_host_request_budget_survives_worker_retry(self):
+        case_id = self.create_case()
+        uri = "https://example.test/request-budget-retry"
+        registration_response = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "url",
+                "source_uri": uri,
+                "options": {"max_requests_per_host": 1},
+                "max_attempts": 2,
+            },
+        )
+        self.assertEqual(registration_response.status_code, 202, registration_response.text)
+        registration = registration_response.json()
+
+        class AlwaysUnavailableFetcher:
+            def __init__(self):
+                self.calls = []
+
+            def fetch(self, requested_uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if request_hook is not None:
+                    request_hook(requested_uri)
+                self.calls.append(requested_uri)
+                return SourceAcquisitionApiIntegrationTests.resource(
+                    requested_uri, b"temporarily unavailable", status=503
+                )
+
+        fetcher = AlwaysUnavailableFetcher()
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        handlers = JobHandlerRegistry()
+        handlers.register(
+            JobStage.ACQUISITION,
+            self.app.state.source_acquisition_service.handle_job,
+        )
+        worker = JobWorker(
+            ScopedJobRepository(
+                self.app.state.job_repository,
+                tenant_id=self.tenant_id,
+                case_id=case_id,
+            ),
+            handlers,
+            worker_id=f"budget-worker-{uuid4().hex[:8]}",
+            lease_seconds=30,
+            retry_delay_seconds=0,
+            heartbeat_interval_seconds=5,
+        )
+
+        self.assertTrue(worker.run_once())
+        first_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(first_job.state, "queued")
+        self.assertEqual(fetcher.calls, [uri])
+
+        self.assertTrue(worker.run_once())
+        terminal_job = self.app.state.job_repository.get_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            job_id=registration["job_id"],
+        )
+        self.assertEqual(terminal_job.state, "blocked")
+        self.assertEqual(terminal_job.attempt, 2)
+        self.assertEqual(fetcher.calls, [uri])
+
+        input_details = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}"
+        )
+        self.assertEqual(input_details.json()["state"], "blocked")
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        requests = [
+            item for item in observations
+            if item["source_kind"] == "http_request"
+        ]
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["outcome"], "requested")
+        self.assertTrue(any(
+            item["failure_code"] == "HOST_REQUEST_LIMIT_REACHED"
+            and item["outcome"] == "blocked"
+            for item in observations
+        ))
+
     def test_sitemap_retry_resumes_without_refetching_completed_pages(self):
         case_id = self.create_case()
         root = "https://example.test/"
