@@ -13,7 +13,7 @@ class ArtifactStorage(Protocol):
         ...
 
     def open(self, key: str) -> BinaryIO:
-        """Open an existing object for binary reading."""
+        """Open an existing object as a seekable binary stream for pre-download verification."""
         ...
 
     def delete(self, key: str) -> None:
