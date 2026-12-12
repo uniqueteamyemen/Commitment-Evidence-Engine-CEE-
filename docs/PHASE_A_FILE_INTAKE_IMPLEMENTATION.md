@@ -1,6 +1,6 @@
 # Phase A — File Intake Product Implementation
 
-**Status:** implementation correction under review; Phase A remains OPEN until every acceptance condition and current-head CI check is evidenced.
+**Status:** implementation correction merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; Phase A remains OPEN / NOT CLOSED pending the explicit acceptance review.
 
 ## Product architecture
 
@@ -52,6 +52,25 @@ The retained MySQL/API integration suite continues to exercise:
 New direct product-layer integration tests call the repository, service, and store independently and cover tenant scoping, duplicate reuse, idempotency, storage integrity, Python-level compensation, a real MySQL connection loss immediately before COMMIT, and stale orphan reconciliation.
 
 A separate process-restart integration test starts a real Uvicorn API process, uploads a file, terminates that process, starts a fresh Uvicorn process with the same MySQL database and artifact root, and checks the recovered metadata, exact bytes, length, and SHA-256.
+
+## CI verification record
+
+The following exact-head and post-merge runs supersede the earlier test counts (97 Kernel tests and 12 MySQL integration tests) recorded in the merge commit message. Git commit messages are immutable historical metadata; the authoritative verification counts are the workflow logs below.
+
+### Before merge — PR #9 head
+
+- Commit: `fd1fbd10d1ccbe61d9b22e8c47b46bb9093cdb50`.
+- Kernel workflow `48916695628`: **100 tests passed**.
+- MySQL workflow `48916695655`: **19 integration tests passed**, including real MySQL connection termination before COMMIT, real API process restart, and hard-process-exit orphan recovery. Alembic parity and revision checks passed.
+
+### After merge — main
+
+- Merge commit: `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`.
+- Kernel workflow `48919319835`: **100 tests passed**.
+- MySQL workflow `48919319988`: **19 integration tests passed**; the real commit-disconnect, process-restart, and hard-process-exit recovery tests all passed. Alembic parity and revision checks passed.
+- Frontend workflow `48919319850`: production build passed.
+
+These results verify the listed behaviors on the recorded commits. They do not close Phase A, establish production authentication, or claim an atomic transaction across MySQL and the filesystem. The execution-report checklist remains manually controlled and unchanged.
 
 ## Local development
 
