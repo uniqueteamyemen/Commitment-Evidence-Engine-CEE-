@@ -31,7 +31,7 @@ A SHA-256 digest proves byte-level equality against the captured bytes. It does 
 
 ## Failure handling and orphan recovery
 
-If a storage write or database operation fails while the process is alive, the service removes the new storage object unless a database re-check proves that the commit actually succeeded.
+If a storage write or database operation fails while the process is alive, the service removes the new storage object unless a database re-check proves that the commit actually succeeded. The MySQL integration suite also injects a real connection termination after the artifact/input/link INSERTs have been flushed and immediately before COMMIT; it verifies that MySQL rolls back the metadata transaction and that the service removes the already-written object.
 
 A process can terminate after the filesystem write but before the MySQL commit. No filesystem/MySQL distributed transaction is claimed. On application startup, the service enumerates objects under the configured artifact root and removes only unreferenced objects older than the configured grace period (default: 300 seconds). The grace period prevents startup reconciliation from deleting an upload that another live process is still writing. This is eventual orphan cleanup, not a claim of cross-system atomicity.
 
@@ -49,7 +49,7 @@ The retained MySQL/API integration suite continues to exercise:
 - upload size rejection before database/storage writes;
 - refusal to deliver bytes after stored content is corrupted.
 
-New direct product-layer integration tests call the repository, service, and store independently and cover tenant scoping, duplicate reuse, idempotency, storage integrity, database-failure compensation, and stale orphan reconciliation.
+New direct product-layer integration tests call the repository, service, and store independently and cover tenant scoping, duplicate reuse, idempotency, storage integrity, Python-level compensation, a real MySQL connection loss immediately before COMMIT, and stale orphan reconciliation.
 
 A separate process-restart integration test starts a real Uvicorn API process, uploads a file, terminates that process, starts a fresh Uvicorn process with the same MySQL database and artifact root, and checks the recovered metadata, exact bytes, length, and SHA-256.
 
