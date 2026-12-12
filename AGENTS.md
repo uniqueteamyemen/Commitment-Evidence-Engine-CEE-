@@ -111,4 +111,4 @@ Do not use words such as **complete**, **durable**, **secure**, **production-rea
 
 ## 9. Immediate outstanding work
 
-Phase A is closed. Implement Phase B — Durable Worker and Job Execution on top of the existing `pipeline_jobs` schema. First deliver atomic MySQL claims with lease fencing, heartbeat/progress, resumable idempotent checkpoints, retry/recovery, cooperative cancellation, failure reporting, and a runnable worker process. Do not add a separate queue broker without measured need.
+Phases A and B are closed. Phase B is implemented on main commit `9225b93e6a9bf3668bbbfbfdbec46dbeb701b054` (PRs #12 and #14). Post-merge evidence: Kernel run `48937493557` passed 100 unit tests; MySQL/API run `48937493533` passed 34 integration tests; Frontend run `48937493539` passed. Proceed to Phase C — Full Input and Source Acquisition: multiple file uploads, structured CSV/XLSX/JSON inputs, direct URL acquisition, Sitemap parsing/discovery and permitted page acquisition, with per-source outcomes and provenance. Keep the existing modular monolith and do not add a queue broker without measured need.
