@@ -8,6 +8,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+
+from cee.api import RequestContext, create_app
 from cee.artifacts.repository import ArtifactRepository
 from cee.artifacts.store import ArtifactStore
 from cee.persistence.database import build_engine, build_session_factory
@@ -153,6 +156,23 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
                 )
 
         self.assertEqual(list(self.storage_adapter.iter_objects()), [])
+
+    def test_app_lifespan_invokes_shutdown_callback(self):
+        callbacks = []
+        app = create_app(
+            session_factory=self.session_factory,
+            storage=self.storage_adapter,
+            context_provider=lambda: RequestContext(
+                tenant_id=self.tenant_id,
+                actor_id="lifecycle-test",
+            ),
+            orphan_reconcile_interval_seconds=3600,
+            shutdown_callback=lambda: callbacks.append("disposed"),
+        )
+        with patch.object(ArtifactIntakeService, "reconcile_orphans", return_value=[]):
+            with TestClient(app) as client:
+                self.assertEqual(client.get("/health").status_code, 200)
+        self.assertEqual(callbacks, ["disposed"])
 
     def test_orphan_reconciliation_removes_only_unreferenced_objects_older_than_grace(self):
         orphan_key = "tenants/orphan/cases/orphan/artifacts/abandoned.bin"
