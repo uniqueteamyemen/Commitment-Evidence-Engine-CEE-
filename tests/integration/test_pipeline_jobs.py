@@ -4,7 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from uuid import uuid4
 
@@ -55,6 +58,21 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             case_id=self.case_id,
         )
         self.repository = PipelineJobRepository(self.session_factory)
+
+    def tearDown(self):
+        # Do not leave runnable jobs that can be claimed by a later test.
+        with self.session_factory() as session, session.begin():
+            rows = session.execute(
+                select(PipelineJobRow).where(PipelineJobRow.tenant_id == self.tenant_id)
+            ).scalars().all()
+            for row in rows:
+                if row.state not in self.repository.TERMINAL_STATES:
+                    row.state = "cancelled"
+                    row.finished_at = datetime.now(UTC)
+                    row.updated_at = row.finished_at
+                    row.worker_id = None
+                    row.lease_expires_at = None
+                    row.lease_token = None
 
     def create_job(self, *, stage=JobStage.EXTRACTION, max_attempts=3, payload=None):
         return self.repository.create_job(
@@ -232,6 +250,51 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             lease_token=claimed.lease_token,
         )
         self.assertEqual(finished.state, "cancelled")
+
+    def test_hard_process_exit_after_claim_is_recovered_by_new_worker(self):
+        job = self.create_job()
+        child_script = """
+import os
+from cee.jobs.repository import PipelineJobRepository
+from cee.persistence.database import build_engine, build_session_factory
+
+engine = build_engine(os.environ["CEE_DATABASE_URL"])
+repository = PipelineJobRepository(build_session_factory(engine))
+claimed = repository.claim_next(worker_id="worker-process-that-exits", lease_seconds=1)
+if claimed is None:
+    os._exit(92)
+print(claimed.job_id, flush=True)
+os._exit(17)
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", child_script],
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(child.returncode, 17, child.stderr)
+        self.assertEqual(child.stdout.strip(), job.job_id)
+
+        # The child exited without releasing its DB lease. A fresh repository
+        # instance must reclaim the expired persisted lease after restart.
+        time.sleep(1.2)
+        restarted_repository = PipelineJobRepository(self.session_factory)
+        recovered = restarted_repository.claim_next(
+            worker_id="worker-after-restart", lease_seconds=60
+        )
+        self.assertIsNotNone(recovered)
+        self.assertEqual(recovered.job_id, job.job_id)
+        self.assertNotEqual(recovered.lease_token, None)
+
+        completed = restarted_repository.finish_success(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-after-restart",
+            lease_token=recovered.lease_token,
+        )
+        self.assertEqual(completed.state, "succeeded")
 
     def test_worker_executes_registered_handler_and_checkpoint(self):
         job = self.create_job(payload={"document_name": "contract.pdf"})
