@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-12  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified current main commit:** 789c67db9015a2bb1dc28a511c1ce310e024c03c  
+**Verified current main commit:** 940dcbf7c6e564ac56651c8ec0b67789d09ab14c  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -22,25 +22,23 @@ Every task box in this report is intentionally empty. The user may mark an item 
 
 ## 2. Verified repository baseline
 
-The current baseline was checked against GitHub at `main` commit `789c67db9015a2bb1dc28a511c1ce310e024c03c`.
+The repository baseline was checked directly against GitHub on 2026-12-12.
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PRs #7 and #9–#11 merged; PR #6 remains open as a draft experiment only |
-| Main commit | `789c67db9015a2bb1dc28a511c1ce310e024c03c` |
-| Kernel workflow | Run 48924527540 — success; 100 tests passed |
-| MySQL/API integration workflow | Run 48924527469 — success; 20 integration tests passed; Alembic check passed |
-| Frontend workflow | Run 48924527470 — success; React/TypeScript production build passed |
-| Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
-| Phase A status | CLOSED on 2026-12-12 by explicit user authorization after post-merge Kernel, MySQL/API, and Frontend verification |
+| Current `main` HEAD | `940dcbf7c6e564ac56651c8ec0b67789d09ab14c` — merge commit for PR #15 |
+| Latest product-code commit | `9225b93e6a9bf3668bbbfbfdbec46dbeb701b054` — PR #14 merge; PR #15 changed documentation only (`AGENTS.md` and this report), so the product code at `main` remains the code tested at `9225b93e` |
+| Open draft PRs | PR #6 (temporary archive round-trip experiment) and PR #13 (Phase E criterion/source-match pre-registration) |
+| Phase A status | CLOSED — PR #11 merge / closure commit `789c67db9015a2bb1dc28a511c1ce310e024c03c`; its closure-time evidence is recorded below in the Phase A section |
+| Phase B status | CLOSED — PRs #12 and #14 merged; acceptance checklist items are checked below |
+| Latest product-code CI | On `9225b93e6a9bf3668bbbfbfdbec46dbeb701b054`: Kernel run 48937493557 — success, 100 unit tests; MySQL/API run 48937493533 — success, 34 integration tests; Frontend run 48937493539 — success, React/TypeScript production build |
+| Database verification | MySQL/API workflow applied migration `0002_pipeline_job_runtime`; Alembic reported no new upgrade operations. CI uses a temporary MySQL 8.4 service, not a deployed production database |
 
-PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, its verification record was corrected by PR #10, and PR #11 added the storage-write-failure integration test plus reconciled the implementation records.
+### Commit and evidence interpretation
 
-### What the current evidence does and does not prove
+The two SHAs above describe different things and must not be conflated: `940dcbf7` is the actual current `main` HEAD; `9225b93e` is the latest product-code commit with the post-merge Phase B test evidence. PR #15 is documentation-only and introduced no product-code or schema changes, so its merge did not invalidate the test evidence for the code at `9225b93e`.
 
-The 100 unit tests verify the kernel, schema, profile behavior, runtime contracts, and local storage adapter. The 20 MySQL/API integration tests on the current main commit exercise the file-intake product path, including repository/service/store boundaries, exact-byte upload/download, deduplication, idempotency, tenant-scoped API behavior, storage-write failure, real MySQL commit failure, application process restart, and hard-process-exit orphan recovery. The frontend workflow verifies a production build of the minimal case/file upload interface.
-
-These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. PR #11's service-level storage-write-failure test is now merged and passed in the post-merge MySQL/API workflow on the current main commit.
+Phase A's original closure evidence remains historically tied to its closure commit `789c67db`: Kernel run 48924527540 (100 unit tests), MySQL/API run 48924527469 (20 integration tests), and Frontend run 48924527470 (production build). The later Phase B post-merge run on `9225b93e` is the newer regression evidence for the combined product code. Do not label the older Phase A run IDs as runs on the current `main` HEAD.
 
 ## 3. Corrections to earlier descriptions
 
