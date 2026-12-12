@@ -211,7 +211,7 @@ class JobExecutionContext:
 
 
 class JobWorker:
-    """Polling worker; concurrent instances coordinate through MySQL row locks."""
+    """Polling worker with automatic lease renewal for long-running handlers."""
 
     def __init__(
         self,
