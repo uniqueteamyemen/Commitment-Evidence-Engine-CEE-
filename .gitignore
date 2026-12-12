@@ -13,5 +13,6 @@ dist/
 .coverage
 htmlcov/
 .cee-data/
+.cee-test-artifacts/
 frontend/node_modules/
 frontend/dist/

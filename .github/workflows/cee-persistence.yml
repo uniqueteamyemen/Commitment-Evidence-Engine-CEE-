@@ -4,11 +4,18 @@ on:
   pull_request:
     paths:
       - ".github/workflows/cee-persistence.yml"
+      - "docs/PHASE_A_FILE_INTAKE_IMPLEMENTATION.md"
       - "alembic.ini"
       - "migrations/**"
       - "pyproject.toml"
+      - "src/cee/api/**"
+      - "src/cee/artifacts/**"
       - "src/cee/persistence/**"
+      - "src/cee/services/**"
+      - "src/cee/storage/**"
       - "tests/integration/**"
+      - "tests/test_artifact_store.py"
+      - "tests/test_storage.py"
   push:
     branches: ["main"]
 
@@ -24,6 +31,7 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_ROOT_HOST: "%"
           MYSQL_DATABASE: cee_test
           MYSQL_USER: cee_test
           MYSQL_PASSWORD: cee-test-password
@@ -37,6 +45,9 @@ jobs:
 
     env:
       CEE_DATABASE_URL: mysql+pymysql://cee_test:cee-test-password@127.0.0.1:3306/cee_test
+      # Separate privileged connection is used only to inject a real connection
+      # loss immediately before COMMIT in the transaction-failure integration test.
+      CEE_ADMIN_DATABASE_URL: mysql+pymysql://root:root-test-password@127.0.0.1:3306/cee_test
 
     steps:
       - name: Checkout
@@ -49,7 +60,7 @@ jobs:
           cache: pip
 
       - name: Install backend dependencies
-        run: python -m pip install -e ".[backend,test]"
+        run: python -m pip install -e ".[backend]"
 
       - name: Apply database migrations
         run: alembic upgrade head

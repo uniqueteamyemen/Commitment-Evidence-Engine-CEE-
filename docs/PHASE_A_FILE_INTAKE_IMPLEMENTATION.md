@@ -1,44 +1,68 @@
-# Phase A — Case and File Intake API
+# Phase A — File Intake Product Implementation
 
-This increment implements the first usable backend slice from the platform execution plan.
+**Status:** implementation correction under review; Phase A remains OPEN until every acceptance condition and current-head CI check is evidenced.
 
-## What is included
+## Product architecture
 
-- Tenant-scoped case creation and listing.
-- Multipart file upload with a bounded size and spooled request buffer.
-- Provider-neutral artifact storage contract and atomic local filesystem adapter.
-- SHA-256 and byte-length metadata persisted in MySQL.
-- Input-to-artifact relationship persistence.
-- Case-scoped duplicate detection: repeated bytes create a new input/submission record linked to the existing artifact instead of storing a second copy.
-- Idempotency-key replay: the same key and same bytes return the existing submission; reusing the key with different bytes returns HTTP 409.
-- Tenant-scoped input and artifact metadata retrieval.
-- Streamed artifact download, with tenant/case scoping applied before storage access and a byte-length/SHA-256 verification pass before any response bytes are sent.
-- Temporary-file cleanup on failed database writes and atomic replacement inside the local storage adapter.
+The file-intake slice is split into explicit product boundaries:
 
-## API
+- `src/cee/api/app.py` — FastAPI transport, trusted request context, HTTP status mapping, and response serialization.
+- `src/cee/artifacts/store.py` — byte-level storage operations, write verification, read verification, and object enumeration.
+- `src/cee/artifacts/repository.py` — tenant- and case-scoped MySQL queries and transactions for cases, inputs, links, and artifact metadata.
+- `src/cee/services/artifact_intake.py` — application service coordinating digest calculation, idempotency, case-scoped deduplication, storage writes, database commits, verified retrieval, and orphan reconciliation.
+- `src/cee/storage/local.py` — local filesystem adapter. It writes through a temporary file, flushes and fsyncs the file, atomically replaces the destination, then fsyncs the parent directory.
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | API health |
-| POST | `/cases` | Create a case for the authenticated tenant |
-| GET | `/cases` | List cases for the authenticated tenant |
-| POST | `/cases/{case_id}/inputs` | Upload one file as multipart field `file`; optional form field `idempotency_key` |
-| GET | `/cases/{case_id}/inputs/{input_id}` | Read a registered input and its artifact metadata |
-| GET | `/cases/{case_id}/artifacts/{artifact_id}` | Read artifact metadata |
-| GET | `/cases/{case_id}/artifacts/{artifact_id}/content` | Download artifact bytes |
+The API retains its existing routes and response fields. Tenant identity continues to come only from the server-side `RequestContext`; the client cannot select a tenant in the request body or query string.
 
-The upload response includes `input_id`, `artifact_id`, `sha256`, `byte_length`, `duplicate`, and `idempotent_replay`.
+## File intake and integrity
+
+The service streams the request body into a bounded spooled buffer, calculates SHA-256 and byte length, and checks the idempotency key or same-case digest before saving a new object. Duplicate submissions retain separate input rows but link to the existing artifact row.
+
+For a new artifact:
+
+1. The store writes bytes under a server-generated tenant/case/artifact key.
+2. The store opens the resulting object and checks its byte length and SHA-256 against the captured values.
+3. The repository commits the artifact metadata, input row, and input/artifact link in one MySQL transaction.
+4. The API returns the receipt only after the service has completed.
+
+For retrieval, the store verifies the opened object against MySQL metadata before the API begins sending response bytes. The same opened stream is rewound and then streamed to the client.
+
+A SHA-256 digest proves byte-level equality against the captured bytes. It does not prove who authored the file, whether a paper/web source was altered before capture, or whether two files are semantically equivalent.
+
+## Failure handling and orphan recovery
+
+If a storage write or database operation fails while the process is alive, the service removes the new storage object unless a database re-check proves that the commit actually succeeded. The MySQL integration suite also injects a real connection termination after the artifact/input/link INSERTs have been flushed and immediately before COMMIT; it verifies that MySQL rolls back the metadata transaction and that the service removes the already-written object.
+
+A process can terminate after the filesystem write but before the MySQL commit. No filesystem/MySQL distributed transaction is claimed. On application startup, the service enumerates objects under the configured artifact root and removes only unreferenced objects older than the configured grace period (default: 300 seconds). The grace period prevents startup reconciliation from deleting an upload that another live process is still writing. This is eventual orphan cleanup, not a claim of cross-system atomicity.
+
+The reconciliation path requires the configured storage adapter to enumerate objects. The current local adapter implements this contract. A future remote adapter must provide equivalent listing semantics before it can use startup reconciliation.
+
+## Acceptance verification
+
+The retained MySQL/API integration suite continues to exercise:
+
+- case creation and tenant-scoped listing;
+- upload, artifact metadata, and exact-byte download;
+- same-case duplicate submission with separate input history and one artifact row;
+- idempotency replay and conflict on different bytes;
+- cross-tenant 404 behavior;
+- upload size rejection before database/storage writes;
+- refusal to deliver bytes after stored content is corrupted.
+
+New direct product-layer integration tests call the repository, service, and store independently and cover tenant scoping, duplicate reuse, idempotency, storage integrity, Python-level compensation, a real MySQL connection loss immediately before COMMIT, and stale orphan reconciliation.
+
+A separate process-restart integration test starts a real Uvicorn API process, uploads a file, terminates that process, starts a fresh Uvicorn process with the same MySQL database and artifact root, and checks the recovered metadata, exact bytes, length, and SHA-256.
 
 ## Local development
 
-Install the backend extra:
+Install the backend dependencies and migrate the database:
 
 ```bash
 python -m pip install -e ".[backend]"
 alembic upgrade head
 ```
 
-Set the local development environment (example values only):
+Configure the local development app:
 
 ```bash
 export CEE_ENVIRONMENT=development
@@ -46,49 +70,15 @@ export CEE_DATABASE_URL='mysql+pymysql://user:password@127.0.0.1:3306/cee'
 export CEE_DEV_TENANT_ID='local-tenant'
 export CEE_DEV_ACTOR_ID='local-developer'
 export CEE_ARTIFACT_ROOT='.cee-data/artifacts'
+export CEE_ORPHAN_GRACE_PERIOD_SECONDS='300'
 uvicorn cee.api.app:create_app_from_env --factory --reload
 ```
 
-The development factory creates the configured development tenant when it does not exist. The API is then available at `http://127.0.0.1:8000`; its OpenAPI UI is at `/docs`.
+The development factory is not a production identity provider. Production must inject verified authentication and tenant-membership context into `create_app`.
 
-## Identity and tenancy boundary
-
-`create_app` requires a server-side `context_provider` that supplies a verified `RequestContext`. Request bodies, form fields, and query strings cannot choose the tenant.
-
-`create_app_from_env` is intentionally restricted to `CEE_ENVIRONMENT=development`; it uses a fixed tenant and actor configured by the server environment. It is not a production authentication system. Production must inject an authentication and tenant-membership provider before exposing the API.
-
-## Storage and duplicate semantics
-
-The local adapter writes under a configured root using an atomic temporary-file replacement. Storage keys are generated by the server, and the tenant namespace is derived from a SHA-256 digest of the trusted tenant identifier. User-supplied filenames are metadata only and are never used as storage paths.
-
-Deduplication is scoped to `(tenant_id, case_id, artifact_sha256)`. Two submissions of identical bytes within the same case retain separate `case_inputs` records and link to one `artifacts` row. Different cases or tenants do not share the artifact.
-
-A digest proves byte-level identity against the captured bytes. It does not prove who authored the file, whether a paper/web source was altered before capture, or whether two files are semantically equivalent.
-
-## Known boundary of this increment
+## Known boundaries
 
 - No production authentication/session or tenant-membership service is included.
-- No object-storage provider is selected.
-- The API/worker do not yet have a reconciliation process for a process crash between writing artifact bytes and committing their database metadata.
-- The minimal React upload screen is not included in this backend increment; frontend work follows the API contract.
-- Multi-file intake, URL/Sitemap acquisition, extraction, and worker processing remain later phases.
-
-## Verification
-
-The MySQL integration workflow exercises case creation, upload, metadata, exact-byte download, same-case deduplication, idempotent replay, tenant-scoped 404 behavior, upload size rejection, and refusal to download an artifact whose stored bytes no longer match its captured digest. Existing kernel and migration checks remain in place.
-
-## Minimal React screen
-
-The initial React 19/TypeScript/Vite/Tailwind client is in `frontend/`. It lists cases, creates a case, uploads one file, displays the captured digest, and downloads the original through the same tenant-scoped API.
-
-Run it in a second terminal after starting the API:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Vite proxies `/api/*` to the local FastAPI service. The browser does not send a tenant selector; the server context provider remains authoritative.
-
-The frontend build is checked by `.github/workflows/cee-frontend.yml`.
+- The current adapter is local filesystem storage; no object-storage vendor has been selected.
+- Cleanup of interrupted uploads is eventual and grace-period-based; no distributed transaction spans MySQL and the filesystem.
+- Multi-file intake, URL/Sitemap acquisition, extraction, and worker processing remain later platform work.
