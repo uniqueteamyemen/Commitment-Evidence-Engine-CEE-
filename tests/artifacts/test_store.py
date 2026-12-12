@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cee.artifacts import ArtifactIntegrityError, ArtifactStore
+from cee.artifacts.store import ArtifactIntegrityError, ArtifactStore
 from cee.storage import LocalFilesystemArtifactStorage
 
 

@@ -20,18 +20,17 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from ..artifacts import (
+from ..artifacts.repository import ArtifactRepository
+from ..artifacts.service import (
     ArtifactIntakeService,
-    ArtifactIntegrityError,
     ArtifactNotFoundError,
-    ArtifactRepository,
-    ArtifactStore,
     CaseNotFoundError,
     EmptyArtifactError,
     IdempotencyConflictError,
     UploadConflictError,
     UploadTooLargeError,
 )
+from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
 from ..persistence.database import build_engine, build_session_factory
 from ..persistence.models import CaseRow, TenantRow
 from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage

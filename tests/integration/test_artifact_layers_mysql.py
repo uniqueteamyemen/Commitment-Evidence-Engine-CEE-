@@ -12,13 +12,13 @@ from uuid import uuid4
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from cee.artifacts import (
+from cee.artifacts.repository import ArtifactRepository
+from cee.artifacts.service import (
     ArtifactIntakeService,
-    ArtifactRepository,
-    ArtifactStore,
     CaseNotFoundError,
     IdempotencyConflictError,
 )
+from cee.artifacts.store import ArtifactStore
 from cee.persistence.database import build_engine, build_session_factory
 from cee.persistence.models import ArtifactRow, CaseRow, TenantRow
 from cee.storage import LocalFilesystemArtifactStorage

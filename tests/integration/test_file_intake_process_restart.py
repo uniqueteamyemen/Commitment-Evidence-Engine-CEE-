@@ -247,7 +247,9 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
                 import base64
                 import io
                 import os
-                from cee.artifacts import ArtifactIntakeService, ArtifactRepository, ArtifactStore
+                from cee.artifacts.repository import ArtifactRepository
+                from cee.artifacts.service import ArtifactIntakeService
+                from cee.artifacts.store import ArtifactStore
                 from cee.persistence.database import build_engine, build_session_factory
                 from cee.storage import LocalFilesystemArtifactStorage
 
@@ -299,7 +301,7 @@ class FileIntakeProcessRestartIntegrationTests(unittest.TestCase):
             engine = build_engine(DATABASE_URL)
             session_factory = build_session_factory(engine)
             try:
-                from cee.artifacts import ArtifactRepository
+                from cee.artifacts.repository import ArtifactRepository
 
                 repository = ArtifactRepository(session_factory)
                 self.assertIsNone(
