@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -150,13 +151,6 @@ def create_app(
         store=store,
         max_upload_bytes=max_upload_bytes,
     )
-    app = FastAPI(
-        title="Commitment Evidence Engine API",
-        version="0.2.0",
-        description="Tenant-scoped case and evidence-file intake API.",
-    )
-    app.state.artifact_service = service
-
     def current_context() -> RequestContext:
         try:
             context = context_provider()
@@ -185,8 +179,8 @@ def create_app(
         while not reconcile_stop.wait(orphan_reconcile_interval_seconds):
             reconcile_once()
 
-    @app.on_event("startup")
-    def start_orphan_reconciliation() -> None:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
         nonlocal reconcile_thread
         reconcile_once()
         reconcile_stop.clear()
@@ -196,12 +190,20 @@ def create_app(
             daemon=True,
         )
         reconcile_thread.start()
+        try:
+            yield
+        finally:
+            reconcile_stop.set()
+            if reconcile_thread is not None:
+                reconcile_thread.join(timeout=5)
 
-    @app.on_event("shutdown")
-    def stop_orphan_reconciliation() -> None:
-        reconcile_stop.set()
-        if reconcile_thread is not None:
-            reconcile_thread.join(timeout=5)
+    app = FastAPI(
+        title="Commitment Evidence Engine API",
+        version="0.2.0",
+        description="Tenant-scoped case and evidence-file intake API.",
+        lifespan=lifespan,
+    )
+    app.state.artifact_service = service
 
     @app.get("/health")
     def health() -> dict[str, str]:
