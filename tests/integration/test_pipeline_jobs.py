@@ -34,6 +34,27 @@ DATABASE_URL = os.environ.get("CEE_DATABASE_URL")
 UTC = timezone.utc
 
 
+class ScopedClaimRepository:
+    """Keep worker integration tests from consuming jobs created by other tests."""
+
+    def __init__(self, repository, *, tenant_id: str, case_id: str):
+        self.repository = repository
+        self.tenant_id = tenant_id
+        self.case_id = case_id
+
+    def claim_next(self, *, worker_id: str, lease_seconds: int = 60, now=None):
+        return self.repository.claim_next(
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            now=now,
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.repository, name)
+
+
 @unittest.skipUnless(DATABASE_URL, "CEE_DATABASE_URL is required for worker integration tests")
 class PipelineJobIntegrationTests(unittest.TestCase):
     @classmethod
@@ -58,7 +79,12 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             profile_version="0.1",
             case_id=self.case_id,
         )
-        self.repository = PipelineJobRepository(self.session_factory)
+        self.database_repository = PipelineJobRepository(self.session_factory)
+        self.repository = ScopedClaimRepository(
+            self.database_repository,
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+        )
 
     def tearDown(self):
         # Do not leave runnable jobs that can be claimed by a later test.
@@ -398,15 +424,23 @@ from cee.persistence.database import build_engine, build_session_factory
 
 engine = build_engine(os.environ["CEE_DATABASE_URL"])
 repository = PipelineJobRepository(build_session_factory(engine))
-claimed = repository.claim_next(worker_id="worker-process-that-exits", lease_seconds=1)
+claimed = repository.claim_next(
+    worker_id="worker-process-that-exits",
+    lease_seconds=1,
+    tenant_id=os.environ["CEE_TEST_TENANT_ID"],
+    case_id=os.environ["CEE_TEST_CASE_ID"],
+)
 if claimed is None:
     os._exit(92)
 print(claimed.job_id, flush=True)
 os._exit(17)
 """
+        child_env = os.environ.copy()
+        child_env["CEE_TEST_TENANT_ID"] = self.tenant_id
+        child_env["CEE_TEST_CASE_ID"] = self.case_id
         child = subprocess.run(
             [sys.executable, "-c", child_script],
-            env=os.environ.copy(),
+            env=child_env,
             capture_output=True,
             text=True,
             check=False,
@@ -417,7 +451,11 @@ os._exit(17)
         # The child exited without releasing its DB lease. A fresh repository
         # instance must reclaim the expired persisted lease after restart.
         time.sleep(1.2)
-        restarted_repository = PipelineJobRepository(self.session_factory)
+        restarted_repository = ScopedClaimRepository(
+            PipelineJobRepository(self.session_factory),
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+        )
         recovered = restarted_repository.claim_next(
             worker_id="worker-after-restart", lease_seconds=60
         )

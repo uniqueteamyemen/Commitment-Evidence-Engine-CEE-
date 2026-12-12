@@ -259,6 +259,8 @@ class PipelineJobRepository:
         *,
         worker_id: str,
         lease_seconds: int = 60,
+        tenant_id: str | None = None,
+        case_id: str | None = None,
         now: datetime | None = None,
     ) -> JobRecord | None:
         """Commit terminalization batches, then claim one job with attempt-local progress."""
@@ -270,6 +272,20 @@ class PipelineJobRepository:
             or lease_seconds < 1
         ):
             raise ValueError("lease_seconds must be a positive integer")
+        if tenant_id is not None and (
+            not isinstance(tenant_id, str) or not tenant_id.strip()
+        ):
+            raise ValueError("tenant_id scope must be non-empty when supplied")
+        if case_id is not None and (
+            not isinstance(case_id, str) or not case_id.strip()
+        ):
+            raise ValueError("case_id scope must be non-empty when supplied")
+        scope_filters = []
+        if tenant_id is not None:
+            scope_filters.append(PipelineJobRow.tenant_id == tenant_id)
+        if case_id is not None:
+            scope_filters.append(PipelineJobRow.case_id == case_id)
+
         # Commit terminal state transitions before looking for another batch.
         # Otherwise a scan cap followed by an exception can roll back every
         # finalized row and permanently starve later claimable jobs.
@@ -297,6 +313,7 @@ class PipelineJobRepository:
                             PipelineJobRow.cancel_requested_at.is_not(None),
                             PipelineJobRow.attempt >= PipelineJobRow.max_attempts,
                         ),
+                        *scope_filters,
                     )
                     .order_by(PipelineJobRow.created_at, PipelineJobRow.job_id)
                     .limit(100)
@@ -346,6 +363,7 @@ class PipelineJobRepository:
                         eligible,
                         PipelineJobRow.cancel_requested_at.is_(None),
                         PipelineJobRow.attempt < PipelineJobRow.max_attempts,
+                        *scope_filters,
                     )
                     .order_by(PipelineJobRow.created_at, PipelineJobRow.job_id)
                     .limit(1)

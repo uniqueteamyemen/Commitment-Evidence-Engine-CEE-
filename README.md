@@ -1,6 +1,6 @@
 # Commitment Evidence Engine
 
-**Status:** v0.2 development platform slice: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/file-intake API, local artifact storage, MySQL artifact metadata, verified file retrieval, and a minimal React upload/download screen. Durable worker, multi-source acquisition, extraction, evidence review, full profile execution, and production identity remain under construction.  
+**Status:** v0.2 development platform: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/input API, local artifact storage, MySQL artifact metadata, verified original-file retrieval, and the durable MySQL-backed worker. Phase C1 adds multi-file local intake and structured registration; Phase C2 adds extensible URL/Sitemap source registration, bounded HTTP acquisition, nested Sitemap discovery, and per-resource provenance through the durable worker. Format extraction, evidence review, full profile execution, and production identity remain under construction.  
 **Working name:** Commitment Evidence Engine (CEE)
 
 CEE is a deterministic evidence and assessment platform. It helps professionals and organizations reconcile claims with the records and evidence that support them, identify discrepancies and missing support, and preserve the source and calculation behind each result.
@@ -25,12 +25,35 @@ The implementation is checked in as ordinary Python files and is directly inspec
 
 - [src/cee/schema.py](src/cee/schema.py) — immutable domain records, validation, canonical serialization, and hashes.
 - [src/cee/judge.py](src/cee/judge.py) — pure deterministic C0/E/S/V assessment.
-- [src/cee/platform.py](src/cee/platform.py) — shared assessment envelope, profile registry, and source outcomes.\n- [src/cee/api/app.py](src/cee/api/app.py) — FastAPI case and file-intake transport boundary.\n- [src/cee/artifacts/](src/cee/artifacts/) and [src/cee/services/artifact_intake.py](src/cee/services/artifact_intake.py) — artifact integrity, tenant-scoped persistence, deduplication, and upload orchestration.\n- [src/cee/storage/local.py](src/cee/storage/local.py) — local filesystem artifact adapter.
+- [src/cee/platform.py](src/cee/platform.py) — shared assessment envelope, profile registry, and source outcomes.
+- [src/cee/api/app.py](src/cee/api/app.py) — FastAPI case and file-intake transport boundary.
+- [src/cee/artifacts/](src/cee/artifacts/) and [src/cee/services/artifact_intake.py](src/cee/services/artifact_intake.py) — artifact integrity, tenant-scoped persistence, deduplication, and upload orchestration.
+- [src/cee/storage/local.py](src/cee/storage/local.py) — local filesystem artifact adapter.
 - [src/cee/profiles/](src/cee/profiles/) — commitment and experimental research adapters.
 - [tests/](tests/) — the executable regression suite.
 - [examples/](examples/) — commitment and research example runs.
 
 The two preserved source archives remain in artifacts/ as integrity-checked v0.1 snapshots, not as the whitelist of all future source files. CI verifies that every source, test, and example file contained in those snapshots remains present and byte-for-byte unchanged, while allowing new platform modules and tests to be added. Tests run against the visible files.
+
+## Source acquisition (Phase C2)
+
+The API registers a source and its durable acquisition job in one database transaction:
+
+- `POST /cases/{case_id}/sources` accepts a `source_type`, `source_uri`, optional JSON `options`, and an optional idempotency key.
+- `GET /cases/{case_id}/inputs/{input_id}/observations` returns per-resource acquisition outcomes, HTTP metadata, and artifact lineage.
+- `GET /cases/{case_id}/inputs` includes registered source URLs and their current states.
+
+The initial built-in adapters are `url` and `sitemap`. They are initial implementations, not a closed list: `SourceAdapterRegistry` accepts additional source types and supports replacing an adapter without changing the source-registration API or persistence model. HTTP URL normalization is attached to these built-in adapters; an extension can retain an opaque non-HTTP source reference or register its own `source_uri_normalizer`.
+
+Network work runs in the database-backed worker, not in the API request. Configure the worker with `CEE_JOB_HANDLERS_MODULE=cee.acquisition.handlers:register_handlers`, `CEE_DATABASE_URL`, and the same `CEE_ARTIFACT_ROOT` used by the API. Optional extension modules can be loaded in both processes through `CEE_ACQUISITION_ADAPTER_MODULES` (comma-separated Python modules exposing `register_adapters(registry, service)`). The worker continues to use the existing lease, retry, and cancellation behavior; no additional queue service is required.
+
+Runtime network settings are configurable through `CEE_ACQUISITION_TIMEOUT_SECONDS`, `CEE_ACQUISITION_MAX_REDIRECTS`, `CEE_ACQUISITION_ALLOWED_PORTS`, and `CEE_ACQUISITION_MAX_ATTEMPTS_CEILING` (default ports are HTTP 80 and HTTPS 443; additional ports and retry ceilings can be explicitly configured). The default and maximum page, Sitemap, nesting, and resource-byte limits are configurable with the `CEE_ACQUISITION_*` environment variables; callers can tune each registered source through its `options` object within those server ceilings.
+
+For Sitemap sources, a domain-root URL discovers declared Sitemap locations from `robots.txt`; the platform does not guess an alternate Sitemap URL when none is advertised. Explicit Sitemap URLs and nested Sitemap indexes are supported. Sitemap-discovered pages observe robots rules by default. A directly submitted URL is fetched as the user's explicit request and is not treated as a crawl.
+
+The acquisition client resolves hosts before connecting, rejects non-public IP destinations, pins the validated address for the connection, revalidates every redirect, enforces configured byte and traversal limits, and does not use ambient HTTP proxies. Domain scope, page/Sitemap counts, nesting depth, robots handling, and per-resource byte limits are provided as source options subject to server-configured ceilings. Failed or blocked resources remain visible as observations; a failed source is not silently replaced with another source.
+
+Fetched bytes are stored unchanged with SHA-256, source URI, redirect metadata, and parent-artifact lineage. This phase does not extract HTML, PDF, DOCX, or structured content; extraction and locator generation remain a separate platform increment.
 
 ## Core records
 

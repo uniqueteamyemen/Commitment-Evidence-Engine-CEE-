@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
 from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
 from ..persistence.models import ArtifactRow, CaseInputRow, CaseRow
+from ..runtime.contracts import InputKind, InputState
 
 
 class CaseNotFoundError(LookupError):
@@ -57,6 +58,8 @@ class UploadReceipt:
     media_type: str
     byte_length: int
     sha256: str
+    kind: str
+    state: str
     duplicate: bool = False
     idempotent_replay: bool = False
 
@@ -121,6 +124,8 @@ class ArtifactIntakeService:
             media_type=artifact.media_type,
             byte_length=artifact.byte_length,
             sha256=artifact.artifact_sha256,
+            kind=input_row.kind,
+            state=input_row.state,
             duplicate=duplicate,
             idempotent_replay=idempotent_replay,
         )
@@ -134,18 +139,24 @@ class ArtifactIntakeService:
         original_name: str,
         media_type: str,
         idempotency_key: str | None,
+        kind: str = InputKind.FILE.value,
+        state: str = InputState.ACQUIRED.value,
+        failure_code: str | None = None,
+        failure_detail: str | None = None,
     ) -> CaseInputRow:
         return CaseInputRow(
             input_id=f"input-{uuid4().hex}",
             tenant_id=tenant_id,
             case_id=case_id,
             submitted_by=actor_id,
-            kind="file",
+            kind=kind,
             submitted_at=datetime.now(timezone.utc),
             original_name=original_name,
             declared_media_type=media_type,
             idempotency_key=idempotency_key,
-            state="acquired",
+            state=state,
+            failure_code=failure_code,
+            failure_detail=failure_detail,
         )
 
     def _resolve_integrity_conflict(
@@ -158,6 +169,7 @@ class ArtifactIntakeService:
         media_type: str,
         idempotency_key: str | None,
         sha256: str,
+        input_kind: str,
     ) -> UploadReceipt:
         if idempotency_key:
             previous = self.repository.find_by_idempotency_key(
@@ -199,6 +211,7 @@ class ArtifactIntakeService:
             original_name=original_name,
             media_type=media_type,
             idempotency_key=idempotency_key,
+            kind=input_kind,
         )
         try:
             self.repository.create_input_link(
@@ -238,9 +251,15 @@ class ArtifactIntakeService:
         original_name: str,
         media_type: str,
         idempotency_key: str | None = None,
+        input_kind: InputKind | str = InputKind.FILE,
     ) -> UploadReceipt:
-        if self.repository.get_case(tenant_id=tenant_id, case_id=case_id) is None:
-            raise CaseNotFoundError(case_id)
+        self.require_case(tenant_id=tenant_id, case_id=case_id)
+        try:
+            normalized_kind = InputKind(input_kind)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unsupported input kind for file intake") from exc
+        if normalized_kind not in {InputKind.FILE, InputKind.STRUCTURED_DATA}:
+            raise ValueError("file intake supports only file and structured_data inputs")
 
         key = idempotency_key.strip() if idempotency_key else None
         if key == "":
@@ -304,6 +323,7 @@ class ArtifactIntakeService:
                     original_name=original_name,
                     media_type=media_type,
                     idempotency_key=key,
+                    kind=normalized_kind.value,
                 )
                 try:
                     self.repository.create_input_link(
@@ -320,6 +340,7 @@ class ArtifactIntakeService:
                         media_type=media_type,
                         idempotency_key=key,
                         sha256=sha256,
+                        input_kind=normalized_kind.value,
                     )
                 return self._receipt(input_row, existing, duplicate=True)
 
@@ -337,6 +358,7 @@ class ArtifactIntakeService:
                 original_name=original_name,
                 media_type=media_type,
                 idempotency_key=key,
+                kind=normalized_kind.value,
             )
             artifact_row = ArtifactRow(
                 artifact_id=artifact_id,
@@ -375,6 +397,7 @@ class ArtifactIntakeService:
                     media_type=media_type,
                     idempotency_key=key,
                     sha256=sha256,
+                    input_kind=normalized_kind.value,
                 )
             except BaseException:
                 # A database exception can be ambiguous after a network break.
@@ -401,6 +424,95 @@ class ArtifactIntakeService:
             return self._receipt(input_row, artifact_row, duplicate=False)
         finally:
             spool.close()
+
+    def require_case(self, *, tenant_id: str, case_id: str) -> CaseRow:
+        case = self.repository.get_case(tenant_id=tenant_id, case_id=case_id)
+        if case is None:
+            raise CaseNotFoundError(case_id)
+        return case
+
+    def get_input_by_idempotency_key(
+        self, *, tenant_id: str, case_id: str, idempotency_key: str
+    ) -> CaseInputRow | None:
+        return self.repository.get_input_by_idempotency_key(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            idempotency_key=idempotency_key,
+        )
+
+    def record_failed_input(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        case_id: str,
+        original_name: str,
+        media_type: str,
+        idempotency_key: str | None,
+        input_kind: InputKind | str,
+        input_state: InputState | str,
+        failure_code: str,
+        failure_detail: str,
+    ) -> tuple[CaseInputRow, bool]:
+        """Persist a rejected/failed local intake without inventing an artifact."""
+        self.require_case(tenant_id=tenant_id, case_id=case_id)
+        try:
+            kind = InputKind(input_kind)
+            state = InputState(input_state)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid local input kind or state") from exc
+        if kind not in {InputKind.FILE, InputKind.STRUCTURED_DATA}:
+            raise ValueError("only local file inputs can have upload failure records")
+        if state not in {InputState.REJECTED, InputState.FAILED}:
+            raise ValueError("failed input state must be rejected or failed")
+
+        key = idempotency_key.strip() if idempotency_key else None
+        key = key or None
+        if key:
+            previous = self.repository.get_input_by_idempotency_key(
+                tenant_id=tenant_id,
+                case_id=case_id,
+                idempotency_key=key,
+            )
+            if previous is not None:
+                return previous, False
+
+        input_row = self._new_input(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            actor_id=actor_id,
+            original_name=original_name,
+            media_type=media_type,
+            idempotency_key=key,
+            kind=kind.value,
+            state=state.value,
+            failure_code=failure_code[:160],
+            failure_detail=failure_detail[:2000],
+        )
+        try:
+            self.repository.create_input_record(input_row=input_row)
+        except IntegrityError:
+            if key:
+                previous = self.repository.get_input_by_idempotency_key(
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    idempotency_key=key,
+                )
+                if previous is not None:
+                    return previous, False
+            raise
+        return input_row, True
+
+    def list_inputs(
+        self, *, tenant_id: str, case_id: str, limit: int = 100
+    ) -> list[tuple[CaseInputRow, ArtifactRow | None]]:
+        self.require_case(tenant_id=tenant_id, case_id=case_id)
+        return self.repository.list_inputs(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            limit=limit,
+        )
+
 
     def get_input(
         self, *, tenant_id: str, case_id: str, input_id: str
