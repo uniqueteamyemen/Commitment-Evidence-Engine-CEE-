@@ -1,6 +1,6 @@
 # Phase A — File Intake Product Implementation
 
-**Status:** implementation merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; the final storage-write-failure proof passed on PR #11's code commit; Phase A remains OPEN / NOT CLOSED pending final-head CI inspection and explicit closure authorization.
+**Status:** implementation merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; the storage-write-failure proof and follow-up documentation verification checkpoint both passed in PR #11; Phase A remains OPEN / NOT CLOSED pending explicit closure authorization.
 
 ## Product architecture
 
@@ -89,7 +89,7 @@ The additional integration test `test_storage_write_failure_leaves_no_object_or_
 - MySQL/API workflow [48922484371](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48922484371): success; **20 integration tests passed**, including the new storage-write-failure test, the real MySQL pre-COMMIT disconnect, process restart, and hard-process-exit recovery. Alembic model/migration parity and revision checks passed.
 - Frontend was not changed in PR #11. The latest main frontend build before this PR passed in run `48921195193` on main commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d`.
 
-The evidence above is tied to the PR code commit. A documentation-only follow-up changes the PR head; the Kernel and MySQL/API workflows must be checked again on that final head before acceptance is presented as current.
+The initial storage-write-failure evidence above is tied to the PR code commit. The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed on its exact head: Kernel workflow `48922661932` passed 100 unit tests, and MySQL/API workflow `48922661956` passed 20 integration tests with Alembic parity/revision checks. Any subsequent commit must be rechecked on its exact head before the acceptance record is treated as current.
 
 ### Remaining explicit boundaries
 
