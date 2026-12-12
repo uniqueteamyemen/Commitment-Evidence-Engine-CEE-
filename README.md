@@ -1,6 +1,6 @@
 # Commitment Evidence Engine
 
-**Status:** v0.1 commitment kernel plus experimental multi-profile platform foundation  
+**Status:** v0.1 commitment kernel, experimental multi-profile contracts, and initial MySQL persistence schema; API, storage, worker, and frontend are still under construction  
 **Working name:** Commitment Evidence Engine (CEE)
 
 CEE is a deterministic evidence and assessment platform. It helps professionals and organizations reconcile claims with the records and evidence that support them, identify discrepancies and missing support, and preserve the source and calculation behind each result.
@@ -9,9 +9,9 @@ CEE is a deterministic evidence and assessment platform. It helps professionals 
 
 ## Product direction
 
-The first commercial validation target is an **Accounting Evidence Reconciliation Workbench** for legally recognized accountants, statutory auditors, forensic accountants, and audit firms. Its first scope is structured reconciliation across contracts / purchase orders, invoices, delivery and acceptance records, supplier statements, credit notes, payments, and accounting entries. It produces traceable exceptions for professional review; it is not a ledger, ERP, autonomous audit opinion, or fraud verdict.
+CEE is being built as a **domain-neutral evidence platform first**. Its shared intake, storage, acquisition, extraction, evidence, profile execution, reporting, and replay capabilities come before domain-specific workflows. Later test and profile areas may include research, healthcare, accounting, legal work, multi-party projects, and procurement. No single domain receives implementation priority during the common-platform build.
 
-Other product directions include experimental research source review, multi-party evidence review for civil-society projects, and a narrow supplier delivery/acceptance ratio. CEE will not build warehouse or inventory management software. Credential verification, legal archive search, healthcare/insurance claim review, and advanced origin-controlled cryptographic evidence packages are recorded as future opportunities, not current capabilities.
+These are future product directions, not current capabilities. CEE is not a ledger, ERP, autonomous audit opinion, or automatic legal, medical, or fraud determination.
 
 See [Product Portfolio and Roadmap](docs/PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md) for target customers, example workflows, scope boundaries, exclusions, and the roadmap.
 
@@ -70,6 +70,7 @@ All executable profiles emit a common hash-sealed assessment envelope; reference
 - [Acceptance Matrix](docs/ACCEPTANCE_MATRIX_v0.1.md)
 - [Product Portfolio and Roadmap](docs/PRODUCT_PORTFOLIO_AND_ROADMAP_v0.1.md)
 - [Implementation Status](docs/IMPLEMENTATION_STATUS_v0.1.md)
+- [Current Platform Execution Report and Checklist](docs/CEE_PLATFORM_EXECUTION_REPORT_v2.md)
 - [Platform Architecture](docs/PLATFORM_ARCHITECTURE_v0.1.md)
 - [Research Profile](docs/RESEARCH_PROFILE_v0.1.md)
 
@@ -86,7 +87,7 @@ PYTHONPATH=src python examples/minimal_assessment.py
 PYTHONPATH=src python examples/research_source_review.py
 ~~~
 
-The suite contains **78 automated unit tests**. The sample commitment example prints a full deterministic assessment including primary_status and verdict_hash. Example data is synthetic; it is not a benchmark or a customer verification result.
+The suite contains **94 automated unit tests** across judge, schema, profile, and runtime-contract tests. The separate MySQL workflow runs **7 database integration tests**. The sample commitment example prints a full deterministic assessment including primary_status and verdict_hash. Example data is synthetic; it is not a benchmark or a customer verification result.
 
 ## Percentage semantics
 

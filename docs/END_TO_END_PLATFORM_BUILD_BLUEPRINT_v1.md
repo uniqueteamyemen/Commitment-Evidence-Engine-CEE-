@@ -1,8 +1,10 @@
 # CEE End-to-End Platform Build Blueprint v1
 
-**Status:** Engineering build contract for the complete CEE service.
+> **Execution update — 2026-12-12:** This v1 document is retained as a historical feature and architecture reference. Its implementation order and phase gates are superseded by [CEE Platform Execution Report v2](CEE_PLATFORM_EXECUTION_REPORT_v2.md). Governance, agent-control, and AGENTS.md rules described or implied here are deferred until the shared platform is complete and immediately before broad domain testing and experiments. They must not be treated as approval requirements that pause ordinary platform implementation.
+
+**Status:** Historical architecture and feature reference; execution sequencing superseded by the v2 report.
 **Baseline:** CEE v0.1 deterministic kernel, merged on `main`.
-**Purpose:** Build one usable, auditable platform around the kernel before running broad domain pilots or automated experiment campaigns.
+**Purpose:** Preserve the end-to-end product scope and architecture notes for the shared CEE platform.
 
 ## 1. Product objective
 
@@ -12,7 +14,7 @@ The platform is not complete when the deterministic judge returns a verdict. It 
 
 The initial implementation is **platform-first and profile-neutral**. Existing commitment and experimental research profiles remain regression targets. Domain-specific workflows and validation campaigns are expanded after the common platform is operational. The previously recorded accountant-first commercial hypothesis remains a market priority, not a reason to build an accountant-only application before the shared platform exists.
 
-## 2. Non-negotiable architecture boundaries
+## 2. Architecture notes for reference
 
 1. Keep the deterministic kernel pure. It receives validated, explicit inputs and returns deterministic outputs. It must not acquire sources, access storage, use a model, consult the system clock, or mutate records.
 2. Keep one platform and one shared evidence/run architecture. Domains are versioned profiles behind a stable contract, not independent products or separate orchestration stacks.

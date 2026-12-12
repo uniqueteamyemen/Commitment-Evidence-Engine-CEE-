@@ -1,6 +1,6 @@
 # Acceptance Matrix — CEE v0.1
 
-The scenarios below are release-contract cases. They are broader than the current 49 unit tests; a scenario must not be marked implemented merely because a related unit test exists.
+The scenarios below are reference cases for CEE v0.1 commitment behavior. They inform test design and traceability but are not governance gates or blockers for building the shared platform. The current 13-row truth-table mapping and identified direct-coverage gaps are documented in CEE_PLATFORM_EXECUTION_REPORT_v2.md.
 
 | ID | Scenario | Required result |
 |---|---|---|
@@ -42,4 +42,4 @@ The scenarios below are release-contract cases. They are broader than the curren
 
 ## Current verification boundary
 
-The local prototype records 49 passing unit tests. That is not a claim that all 35 acceptance cases above are implemented or that CI has run. AC-008, AC-017, AC-028, AC-029, AC-033, and AC-035 in particular require expanded adversarial and domain tests before a production release.
+The current repository baseline records 94 passing unit tests across four suites. This does not mean all 35 acceptance scenarios are covered; use the method-level mapping and identified gaps in CEE_PLATFORM_EXECUTION_REPORT_v2.md. AC-008, AC-017, AC-028, AC-029, AC-033, and AC-035 in particular require expanded adversarial and domain tests before a production release.

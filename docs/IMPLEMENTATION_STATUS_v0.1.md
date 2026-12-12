@@ -1,6 +1,6 @@
 # CEE v0.1 — Implementation Status
 
-**Status:** Commitment kernel plus experimental multi-profile contracts; not production-ready and not approved for commercial deployment.
+**Status:** Commitment kernel, experimental multi-profile contracts, runtime contracts, and initial MySQL persistence schema; no end-to-end application is deployed.
 
 ## Implemented in this snapshot
 
@@ -23,7 +23,8 @@
 
 ## Verification performed
 
-- Automated tests: **78 passed**.
+- Automated unit tests: **94 passed** on the current baseline (39 judge, 10 schema, 29 profile, 16 runtime-contract tests).
+- MySQL integration: **7 passed** against the temporary MySQL 8.4 service in GitHub Actions; these verify schema/migration constraints, not API or storage services.
 - Python bytecode compilation: passed.
 - Commitment end-to-end example: executed and returned FULFILLED, execution_state=completed, quantity 5000 / 5000.
 - Research example: executed with synthetic input; lexical coverage 69.2% (diagnostic only), with explicit lexical gaps and a hash-sealed result envelope.
@@ -44,19 +45,19 @@ The product portfolio and architecture documents now record the following direct
 
 These are documented targets and boundaries, not claims of implementation, customer validation, authority access, or commercial readiness.
 
-## Explicitly not implemented / release blockers
+## Explicitly not implemented in this repository snapshot
 
 1. **C0 schema completeness:** explicit structured action metadata, expanded human-readable scope metadata, and a commitment-specific evidence profile are target-model fields not yet persisted by the current FrozenCommitment dataclass.
 2. **Evidence provenance completeness:** separate source type/authority metadata and an explicit corrected-evidence predecessor pointer are target-model fields not yet persisted by EvidenceRecord.
 3. **Coverage verification:** the kernel validates the shape and bounded interval/watermark of a coverage contract, but does not independently prove that a source population is exhaustive or cryptographically authenticate owner/reviewer attestations. Coverage remains descriptive and cannot establish universal non-execution.
 4. **Durable ledger:** no append-only storage service, external timestamp anchor, signing-key custody, privileged-writer threat-model test, or tamper-resistant operational boundary exists yet.
-5. **Acceptance matrix:** the 35-item matrix is broader than the 78 unit tests. In particular, the privileged-writer threat-model check and the Obama-juncture fixture boundary checks are not wired into this prototype.
+5. **Acceptance matrix:** the 35-item matrix is not fully covered by the 94 unit tests. The exact mapping of the 13 judgment priority rows, including direct-test gaps, is in CEE_PLATFORM_EXECUTION_REPORT_v2.md.
 6. **Historical fixtures:** no Obama-juncture records have been imported. They remain a future read-only regression fixture task and must not be treated as commercial validation data.
 7. **Commercial validation:** no de-identified project dataset, independently adjudicated golden set, pilot customer, or measured review-time improvement exists yet.
-8. **Product surfaces:** no ingestion pipeline, general commitment extraction, evidence discovery, database, API server, UI, identity/tenant management, integrations, or billing.
+8. **Product surfaces:** no ingestion pipeline, general commitment extraction, evidence discovery, API server, UI, authentication/session service, tenant authorization service, production database deployment, production audit service, integrations, or billing. The relational schema and migrations exist, but application services do not.
 9. **Cross-language verification:** no Rust/second implementation or cross-runtime golden-vector check.
 10. **Research profile scope:** no DOI/citation resolution, source acquisition, PDF/Word parsing, OCR, semantic entailment, contradiction graph, dataset integrity evaluator, statistical rerun, methodology review, or expert-adjudicated research gold set. The current lexical percentage is not calibrated confidence.
-11. **Platform orchestration:** the profile registry and common result envelope exist, but there is no tenant-aware API, job orchestration, persistent multi-profile case store, report assembler, or UI.
+11. **Platform orchestration:** the profile registry and common result envelope exist, but there is no running tenant-aware API, worker/job execution service, case CRUD service, report assembler, or UI. The persistence schema is present but is not exposed through application services.
 12. **Accounting profile:** no accounting reconciliation evaluator, transaction-matching schema, exception taxonomy, document ingestion, bank/accounting-system connectors, or accountant-adjudicated golden dataset has been implemented.
 13. **Multi-party project workflow:** no participant/role management, separate submission portal, dispute workflow, or project evidence evaluator has been implemented.
 14. **Supplier ratio capability:** no supplier delivered/accepted ratio module has been implemented; the current quantity-threshold commitment judge is not to be reinterpreted as a complete procurement product.
@@ -65,4 +66,4 @@ These are documented targets and boundaries, not claims of implementation, custo
 
 ## Release decision
 
-Keep this snapshot as an engineering review prototype with an experimental research profile. Do not treat the planned product directions as implemented features. Do not claim production readiness, commercial validation, tamper-proof storage, semantic claim verification, accounting audit automation, supplier verification, medical/legal judgment, or general-purpose research auditing. Resolve the schema/provenance gaps, map each acceptance criterion to a test, and approve each domain profile independently before enabling it for production.
+This remains an engineering prototype with an experimental research profile. Planned directions are not implemented features. Continue platform implementation in the platform-first order recorded in CEE_PLATFORM_EXECUTION_REPORT_v2.md; broad domain validation follows after the common platform is complete.
