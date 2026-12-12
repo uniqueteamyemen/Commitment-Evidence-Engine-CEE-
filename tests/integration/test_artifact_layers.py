@@ -9,6 +9,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from cee.api import RequestContext, create_app
 from cee.artifacts.repository import ArtifactRepository
@@ -23,6 +26,7 @@ from cee.storage import LocalFilesystemArtifactStorage
 
 
 DATABASE_URL = os.environ.get("CEE_DATABASE_URL")
+ADMIN_DATABASE_URL = os.environ.get("CEE_ADMIN_DATABASE_URL")
 
 
 @unittest.skipUnless(DATABASE_URL, "CEE_DATABASE_URL is required for artifact layer tests")
@@ -156,6 +160,80 @@ class ArtifactLayerIntegrationTests(unittest.TestCase):
                 )
 
         self.assertEqual(list(self.storage_adapter.iter_objects()), [])
+
+    @unittest.skipUnless(
+        ADMIN_DATABASE_URL,
+        "CEE_ADMIN_DATABASE_URL is required to terminate a real MySQL connection",
+    )
+    def test_real_mysql_commit_disconnect_rolls_back_metadata_and_compensates_storage(self):
+        content = b"real MySQL commit failure must not leave an orphaned artifact"
+        idempotency_key = f"commit-failure-{uuid4().hex}"
+        admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
+        killed_connections: list[int] = []
+        armed = True
+
+        def terminate_transaction_connection_before_commit(session: Session) -> None:
+            nonlocal armed
+            if not armed:
+                return
+            armed = False
+            transaction_connection = session.connection()
+            connection_id = int(
+                transaction_connection.exec_driver_sql(
+                    "SELECT CONNECTION_ID()"
+                ).scalar_one()
+            )
+            # KILL CONNECTION is issued through a separate privileged MySQL
+            # connection after the repository has flushed its INSERTs but
+            # immediately before SQLAlchemy asks MySQL to COMMIT them.
+            with admin_engine.connect() as administrator:
+                administrator.exec_driver_sql(
+                    f"KILL CONNECTION {connection_id}"
+                )
+            killed_connections.append(connection_id)
+
+        event.listen(Session, "before_commit", terminate_transaction_connection_before_commit)
+        try:
+            with self.assertRaises(DBAPIError):
+                self.service.upload_input(
+                    tenant_id=self.tenant_id,
+                    actor_id="commit-failure-test",
+                    case_id=self.case.case_id,
+                    source=io.BytesIO(content),
+                    original_name="commit-failure.bin",
+                    media_type="application/octet-stream",
+                    idempotency_key=idempotency_key,
+                )
+        finally:
+            event.remove(
+                Session,
+                "before_commit",
+                terminate_transaction_connection_before_commit,
+            )
+            admin_engine.dispose()
+
+        self.assertEqual(len(killed_connections), 1, "fault injection did not kill the transaction connection")
+        self.assertIsNone(
+            self.repository.find_artifact_by_digest(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                sha256=hashlib.sha256(content).hexdigest(),
+            ),
+            "artifact metadata survived a transaction whose connection was killed before COMMIT",
+        )
+        self.assertIsNone(
+            self.repository.find_by_idempotency_key(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                idempotency_key=idempotency_key,
+            ),
+            "input/idempotency metadata survived the failed transaction",
+        )
+        self.assertEqual(
+            list(self.storage_adapter.iter_objects()),
+            [],
+            "the file object was not compensated after the real MySQL commit failure",
+        )
 
     def test_app_lifespan_invokes_shutdown_callback(self):
         callbacks = []
