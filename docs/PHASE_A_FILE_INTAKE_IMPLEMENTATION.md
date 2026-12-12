@@ -1,6 +1,6 @@
 # Phase A — File Intake Product Implementation
 
-**Status:** implementation correction merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; Phase A remains OPEN / NOT CLOSED pending the explicit acceptance review.
+**Status:** implementation merged into `main` at `d544ef68eb77ce8e8b59ff1a0ded0538c9d2e80f`; the final storage-write-failure proof passed on PR #11's code commit; Phase A remains OPEN / NOT CLOSED pending final-head CI inspection and explicit closure authorization.
 
 ## Product architecture
 
@@ -71,6 +71,31 @@ The following exact-head and post-merge runs supersede the earlier test counts (
 - Frontend workflow `48919319850`: production build passed.
 
 These results verify the listed behaviors on the recorded commits. They do not close Phase A, establish production authentication, or claim an atomic transaction across MySQL and the filesystem. The execution-report checklist remains manually controlled and unchanged.
+
+## Final storage-write-failure acceptance proof — PR #11
+
+PR: [#11](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/11)
+
+The additional integration test `test_storage_write_failure_leaves_no_object_or_database_metadata` injects an `OSError` through the configured storage adapter while exercising the real `ArtifactIntakeService` and MySQL repository. It verifies all three negative postconditions:
+
+- no stored object remains;
+- no artifact metadata row exists for the captured digest;
+- no input/idempotency row exists for the failed submission.
+
+### Exact code-commit CI evidence
+
+- PR code commit: `a66292f8902d3fa62551646988baacf56c690e50`.
+- Kernel workflow [48922484423](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48922484423): success; **100 unit tests passed**, compilation and preserved archive checks passed.
+- MySQL/API workflow [48922484371](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/48922484371): success; **20 integration tests passed**, including the new storage-write-failure test, the real MySQL pre-COMMIT disconnect, process restart, and hard-process-exit recovery. Alembic model/migration parity and revision checks passed.
+- Frontend was not changed in PR #11. The latest main frontend build before this PR passed in run `48921195193` on main commit `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d`.
+
+The evidence above is tied to the PR code commit. A documentation-only follow-up changes the PR head; the Kernel and MySQL/API workflows must be checked again on that final head before acceptance is presented as current.
+
+### Remaining explicit boundaries
+
+This acceptance evidence is for the local-file-system, same-host development slice. It does not prove production authentication or tenant membership, remote/multi-host object storage, recovery after host/volume loss, backup/restore, or a distributed atomic transaction across MySQL and the filesystem. Orphan cleanup remains grace-period-based and eventual, with no per-object in-flight lease.
+
+**Phase A remains OPEN / NOT CLOSED.** Passing these tests is evidence for acceptance, not an implicit authorization to close the phase or mark the manually controlled execution checklist.
 
 ## Local development
 
