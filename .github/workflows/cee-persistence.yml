@@ -7,8 +7,14 @@ on:
       - "alembic.ini"
       - "migrations/**"
       - "pyproject.toml"
+      - "src/cee/api/**"
+      - "src/cee/artifacts/**"
       - "src/cee/persistence/**"
+      - "src/cee/services/**"
+      - "src/cee/storage/**"
       - "tests/integration/**"
+      - "tests/test_artifact_store.py"
+      - "tests/test_storage.py"
   push:
     branches: ["main"]
 
@@ -49,7 +55,7 @@ jobs:
           cache: pip
 
       - name: Install backend dependencies
-        run: python -m pip install -e ".[backend,test]"
+        run: python -m pip install -e ".[backend]"
 
       - name: Apply database migrations
         run: alembic upgrade head

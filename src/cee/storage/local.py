@@ -6,7 +6,9 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
+
+from .base import StoredObject
 
 
 class StoragePathError(ValueError):
@@ -41,6 +43,14 @@ class LocalFilesystemArtifactStorage:
                 target.flush()
                 os.fsync(target.fileno())
             os.replace(temporary_path, destination)
+
+            # Persist the directory entry as well as the file contents. This
+            # improves crash durability on filesystems that require directory fsync.
+            directory_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         except BaseException:
             try:
                 temporary_path.unlink(missing_ok=True)
@@ -60,3 +70,21 @@ class LocalFilesystemArtifactStorage:
             except OSError:
                 break
             parent = parent.parent
+
+    def iter_objects(self) -> Iterator[StoredObject]:
+        """Yield files under this root; never follow symlinks outside the root."""
+        for path in self.root.rglob("*"):
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if resolved == self.root or self.root not in resolved.parents:
+                    continue
+                stat = resolved.stat()
+            except FileNotFoundError:
+                # Concurrent cleanup may remove an entry during the walk.
+                continue
+            yield StoredObject(
+                key=path.relative_to(self.root).as_posix(),
+                modified_at=stat.st_mtime,
+            )

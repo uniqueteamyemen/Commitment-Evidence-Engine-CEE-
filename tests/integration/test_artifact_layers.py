@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from cee.artifacts.repository import ArtifactRepository
+from cee.artifacts.store import ArtifactStore
+from cee.persistence.database import build_engine, build_session_factory
+from cee.services.artifact_intake import (
+    ArtifactIntakeService,
+    ArtifactNotFoundError,
+    IdempotencyConflictError,
+)
+from cee.storage import LocalFilesystemArtifactStorage
+
+
+DATABASE_URL = os.environ.get("CEE_DATABASE_URL")
+
+
+@unittest.skipUnless(DATABASE_URL, "CEE_DATABASE_URL is required for artifact layer tests")
+class ArtifactLayerIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = build_engine(DATABASE_URL)
+        cls.session_factory = build_session_factory(cls.engine)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+
+    def setUp(self):
+        self.tenant_id = f"tenant-{uuid4().hex}"
+        self.other_tenant_id = f"tenant-{uuid4().hex}"
+        self.repository = ArtifactRepository(self.session_factory)
+        self.repository.ensure_tenant(self.tenant_id, "Artifact layer tenant")
+        self.repository.ensure_tenant(self.other_tenant_id, "Other artifact layer tenant")
+        self.storage_dir = tempfile.TemporaryDirectory(prefix="cee-artifact-layer-")
+        self.storage_adapter = LocalFilesystemArtifactStorage(self.storage_dir.name)
+        self.store = ArtifactStore(self.storage_adapter)
+        self.service = ArtifactIntakeService(
+            repository=self.repository,
+            store=self.store,
+        )
+        self.case = self.service.create_case(
+            tenant_id=self.tenant_id,
+            actor_id="artifact-layer-test",
+            title="Direct service integration",
+            profile_id="shared.file_intake",
+            profile_version="0.1",
+        )
+
+    def tearDown(self):
+        self.storage_dir.cleanup()
+
+    def test_service_repository_and_store_directly_enforce_scope_dedup_and_idempotency(self):
+        content = b"direct artifact layer test payload"
+        first = self.service.upload_input(
+            tenant_id=self.tenant_id,
+            actor_id="layer-user",
+            case_id=self.case.case_id,
+            source=io.BytesIO(content),
+            original_name="first.bin",
+            media_type="application/octet-stream",
+            idempotency_key="layer-upload-1",
+        )
+        self.assertFalse(first.duplicate)
+        self.assertEqual(first.sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(first.byte_length, len(content))
+
+        artifact_row = self.repository.get_artifact_metadata(
+            tenant_id=self.tenant_id,
+            case_id=self.case.case_id,
+            artifact_id=first.artifact_id,
+        )
+        self.assertIsNotNone(artifact_row)
+        with self.store.open_verified(
+            artifact_row.storage_key,
+            expected_sha256=first.sha256,
+            expected_byte_length=first.byte_length,
+        ) as stored:
+            self.assertEqual(stored.read(), content)
+
+        duplicate = self.service.upload_input(
+            tenant_id=self.tenant_id,
+            actor_id="layer-user",
+            case_id=self.case.case_id,
+            source=io.BytesIO(content),
+            original_name="second.bin",
+            media_type="application/octet-stream",
+            idempotency_key="layer-upload-2",
+        )
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.artifact_id, first.artifact_id)
+        self.assertNotEqual(duplicate.input_id, first.input_id)
+
+        replay = self.service.upload_input(
+            tenant_id=self.tenant_id,
+            actor_id="layer-user",
+            case_id=self.case.case_id,
+            source=io.BytesIO(content),
+            original_name="renamed.bin",
+            media_type="application/octet-stream",
+            idempotency_key="layer-upload-1",
+        )
+        self.assertTrue(replay.idempotent_replay)
+        self.assertEqual(replay.input_id, first.input_id)
+
+        with self.assertRaises(IdempotencyConflictError):
+            self.service.upload_input(
+                tenant_id=self.tenant_id,
+                actor_id="layer-user",
+                case_id=self.case.case_id,
+                source=io.BytesIO(b"different bytes"),
+                original_name="different.bin",
+                media_type="application/octet-stream",
+                idempotency_key="layer-upload-1",
+            )
+
+        self.assertIsNone(
+            self.repository.get_artifact_metadata(
+                tenant_id=self.other_tenant_id,
+                case_id=self.case.case_id,
+                artifact_id=first.artifact_id,
+            )
+        )
+        with self.assertRaises(ArtifactNotFoundError):
+            self.service.open_verified_download(
+                tenant_id=self.other_tenant_id,
+                case_id=self.case.case_id,
+                artifact_id=first.artifact_id,
+            )
+
+    def test_database_failure_after_storage_write_is_compensated(self):
+        content = b"cleanup after metadata transaction failure"
+        with patch.object(
+            self.repository,
+            "persist_new_artifact",
+            side_effect=RuntimeError("synthetic database commit failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "synthetic database commit failure"):
+                self.service.upload_input(
+                    tenant_id=self.tenant_id,
+                    actor_id="layer-user",
+                    case_id=self.case.case_id,
+                    source=io.BytesIO(content),
+                    original_name="failed.bin",
+                    media_type="application/octet-stream",
+                )
+
+        self.assertEqual(list(self.storage_adapter.iter_objects()), [])
+
+    def test_orphan_reconciliation_removes_only_unreferenced_objects_older_than_grace(self):
+        orphan_key = "tenants/orphan/cases/orphan/artifacts/abandoned.bin"
+        self.storage_adapter.put(orphan_key, io.BytesIO(b"interrupted upload"))
+        orphan_path = self.storage_adapter.root / orphan_key
+        old_time = 1_700_000_000
+        os.utime(orphan_path, (old_time, old_time))
+
+        referenced = self.service.upload_input(
+            tenant_id=self.tenant_id,
+            actor_id="layer-user",
+            case_id=self.case.case_id,
+            source=io.BytesIO(b"valid artifact"),
+            original_name="valid.bin",
+            media_type="application/octet-stream",
+        )
+        removed = self.service.reconcile_orphans(grace_period_seconds=60)
+        self.assertEqual(removed, [orphan_key])
+        self.assertEqual(len(list(self.storage_adapter.iter_objects())), 1)
+        self.assertEqual(
+            self.repository.get_artifact_metadata(
+                tenant_id=self.tenant_id,
+                case_id=self.case.case_id,
+                artifact_id=referenced.artifact_id,
+            ).artifact_sha256,
+            referenced.sha256,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
