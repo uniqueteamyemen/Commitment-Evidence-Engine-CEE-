@@ -355,6 +355,11 @@ class PipelineJobRepository:
                 if row is None:
                     return None
 
+                was_expired_running = row.state == JobState.RUNNING.value
+                if was_expired_running:
+                    # Progress is attempt-local on lease recovery as well as
+                    # explicit retries. Durable checkpoints remain untouched.
+                    row.progress_permille = 0
                 row.state = JobState.RUNNING.value
                 row.attempt += 1
                 row.updated_at = moment

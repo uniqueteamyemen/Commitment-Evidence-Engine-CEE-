@@ -107,6 +107,16 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             worker_id="worker-old", lease_seconds=60, now=now
         )
         self.assertEqual(first.job_id, job.job_id)
+        first_with_progress = self.repository.heartbeat(
+            tenant_id=self.tenant_id,
+            case_id=self.case_id,
+            job_id=job.job_id,
+            worker_id="worker-old",
+            lease_token=first.lease_token,
+            lease_seconds=60,
+            progress_permille=700,
+        )
+        self.assertEqual(first_with_progress.progress_permille, 700)
 
         with self.session_factory() as session, session.begin():
             row = session.execute(
@@ -118,6 +128,7 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             worker_id="worker-new", lease_seconds=60, now=now
         )
         self.assertEqual(second.job_id, job.job_id)
+        self.assertEqual(second.progress_permille, 0)
         self.assertNotEqual(first.lease_token, second.lease_token)
 
         with self.assertRaises(JobLeaseLostError):
