@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-12  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified current main commit:** 1ec3a534844c71d5a49e7a3e201156a5c4cffa5d  
+**Verified current main commit:** 789c67db9015a2bb1dc28a511c1ce310e024c03c  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -26,21 +26,21 @@ The current baseline was checked against GitHub at `main` commit `1ec3a534844c71
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PR #7 and PRs #9–#10 merged; PR #6 remains open as a draft experiment only |
-| Main commit | `1ec3a534844c71d5a49e7a3e201156a5c4cffa5d` |
-| Kernel workflow | Run 48921195213 — success; 100 tests passed |
-| MySQL/API integration workflow | Run 48921195219 — success; 19 integration tests passed |
-| Frontend workflow | Run 48921195193 — success; React/TypeScript production build passed |
+| Pull requests | PRs #7 and #9–#11 merged; PR #6 remains open as a draft experiment only |
+| Main commit | `789c67db9015a2bb1dc28a511c1ce310e024c03c` |
+| Kernel workflow | Run 48924527540 — success; 100 tests passed |
+| MySQL/API integration workflow | Run 48924527469 — success; 20 integration tests passed; Alembic check passed |
+| Frontend workflow | Run 48924527470 — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
-| Phase A status | Product slice implemented; formal acceptance/closure remains open pending the final storage-write-failure test and explicit closure decision |
+| Phase A status | Product implementation and required technical tests are merged and passing on main; formal acceptance/closure remains pending the user's explicit decision |
 
-PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, with its verification record corrected by PR #10.
+PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, its verification record was corrected by PR #10, and PR #11 added the storage-write-failure integration test plus reconciled the implementation records.
 
 ### What the current evidence does and does not prove
 
-The 100 unit tests verify the kernel, schema, profile behavior, runtime contracts, and local storage adapter. The 19 MySQL/API integration tests exercise the file-intake product path, including repository/service/store boundaries, exact-byte upload/download, deduplication, idempotency, tenant-scoped API behavior, real MySQL commit failure, application process restart, and hard-process-exit orphan recovery. The frontend workflow verifies a production build of the minimal case/file upload interface.
+The 100 unit tests verify the kernel, schema, profile behavior, runtime contracts, and local storage adapter. The 20 MySQL/API integration tests on the current main commit exercise the file-intake product path, including repository/service/store boundaries, exact-byte upload/download, deduplication, idempotency, tenant-scoped API behavior, storage-write failure, real MySQL commit failure, application process restart, and hard-process-exit orphan recovery. The frontend workflow verifies a production build of the minimal case/file upload interface.
 
-These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. The current acceptance-review branch adds a dedicated service-level storage-write-failure test; its outcome must be reported from that branch's exact-head CI.
+These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. PR #11's service-level storage-write-failure test is now merged and passed in the post-merge MySQL/API workflow on the current main commit.
 
 ## 3. Corrections to earlier descriptions
 
@@ -121,7 +121,7 @@ The table below maps each priority row to current test methods. "Gap" means ther
 | 12 | OVERDUE_UNVERIFIED | test_no_execution_after_due_is_overdue_not_not_started; test_reversal_removes_original_quantity_without_erasing_history; test_rejected_execution_evidence_cannot_fulfill | Directly exercised |
 | 13 | INSUFFICIENT — final unknown-state fallback | Missing-due and unverified-input tests cover other INSUFFICIENT causes | No dedicated test found for the final unknown-timing/unknown-execution fallback |
 
-This mapping is deliberately honest: 94 total unit tests are not the same thing as full coverage of every judgment row. The current identified direct-coverage gaps are the positive IN_PROGRESS case, primary NOT_DUE, and the final INSUFFICIENT fallback. They can be filled without changing the existing judgment contract.
+This mapping is deliberately honest: 100 total unit tests are not the same thing as full coverage of every judgment row. The current identified direct-coverage gaps are the positive IN_PROGRESS case, primary NOT_DUE, and the final INSUFFICIENT fallback. They can be filled without changing the existing judgment contract.
 
 ## 6. Revised implementation order
 
@@ -131,7 +131,7 @@ The main sequencing change is intentional: **prove one real file can be uploaded
 
 **Implementation status:** The one-file product slice has been implemented in PR #9 and verified on main through PR #10's verification record. It includes the API, local storage adapter, Store/Repository/Service layers, MySQL metadata and links, exact-byte verified retrieval, same-case deduplication, idempotency, tenant-scoped product queries, and startup/periodic orphan reconciliation. A real API process restart test and hard-process-exit recovery test are present.
 
-**Formal phase status:** OPEN / NOT CLOSED. PR #11 adds the remaining service-level storage-write-failure test. It passed on code commit `a66292f8902d3fa62551646988baacf56c690e50` in MySQL/API workflow `48922484371` (**20 integration tests passed**); Kernel workflow `48922484423` also passed (**100 unit tests**). The follow-up documentation verification checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` also passed on its exact head: Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed). The acceptance limitations must still be presented before an explicit closure decision; any new PR commit requires a fresh exact-head check.
+**Formal phase status:** OPEN / NOT CLOSED pending the explicit acceptance decision. PR #11 is merged into `main` at `789c67db9015a2bb1dc28a511c1ce310e024c03c`. The storage-write-failure integration test passed after merge in MySQL/API workflow `48924527469` (**20 integration tests passed**); the post-merge Kernel workflow `48924527540` passed (**100 unit tests**), and Frontend workflow `48924527470` passed the React/TypeScript production build. The MySQL workflow also completed the Alembic check with no new upgrade operations detected. The acceptance limitations are listed below.
 
 **Boundaries:** the current proof is local-filesystem/same-host and uses a trusted development RequestContext. There is no production identity provider, remote object-storage adapter, or distributed transaction across the filesystem and MySQL. Orphan cleanup is grace-period-based and eventual.
 
@@ -344,9 +344,9 @@ All boxes are intentionally unchecked. The assistant will only mark a task compl
 
 Present the completed Phase A acceptance evidence for the user's explicit closure decision:
 
-- The service-level storage-write-failure test passed; see PR #11 and MySQL/API run `48922484371` (20 tests).
-- The follow-up documentation checkpoint `c265eda4b574c7b12df049f18f23f43369fb5a12` passed Kernel run `48922661932` (100 tests) and MySQL/API run `48922661956` (20 tests, Alembic checks passed).
-- The unchanged React/TypeScript frontend build passed on main in run `48921195193`.
+- PR #11 is merged into `main` at `789c67db9015a2bb1dc28a511c1ce310e024c03c`.
+- Post-merge MySQL/API run `48924527469` passed all 20 integration tests, including storage-write failure, and passed the Alembic check.
+- Post-merge Kernel run `48924527540` passed 100 tests; Frontend run `48924527470` passed the React/TypeScript production build.
 - Known boundaries remain: development-only trusted RequestContext, local same-host filesystem storage, eventual grace-period orphan cleanup, and no filesystem/MySQL distributed transaction.
 
 Keep the manually controlled checklist unchanged unless the user explicitly authorizes marking it. Do not start Phase B until Phase A is explicitly closed. Once closed, proceed to Phase B — Durable Worker and Job Execution. Do not start domain-specific workflows, the deferred governance/agent-control layer, or automated experiment campaigns ahead of the platform sequence.
