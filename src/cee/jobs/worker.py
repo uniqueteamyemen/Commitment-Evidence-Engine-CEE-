@@ -91,9 +91,6 @@ class _AutomaticLeaseRenewer:
                     self._error = None
 
 
-from threading import Event, Lock, Thread
-
-
 class JobHandlerRegistry:
     """Explicit registry of executable pipeline-stage handlers."""
 
