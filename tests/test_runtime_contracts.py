@@ -11,6 +11,7 @@ from cee.runtime.contracts import (
     JobStage,
     JobState,
     PipelineJob,
+    RunEvidenceRef,
     RunInputRef,
     RunManifest,
     RuntimeContractError,
@@ -269,6 +270,97 @@ class RunManifestTests(unittest.TestCase):
             RunInputRef("input-a", "not-a-hash", ("evidence-1",))
         with self.assertRaises(RuntimeContractError):
             RunInputRef("input-a", HASH_A, ("evidence-1", "evidence-1"))
+
+    def test_manifest_hash_binds_evidence_and_normalization_references(self):
+        evidence_a = RunEvidenceRef(
+            input_id="input-a",
+            evidence_id="evidence-a",
+            source_id="source-a",
+            source_artifact_id="artifact-source-a",
+            source_artifact_sha256=HASH_A,
+            extraction_artifact_id="artifact-extraction-a",
+            extraction_artifact_sha256=HASH_B,
+            normalization_ids=("norm-b", "norm-a"),
+            review_decision_id="review-a",
+            review_state="accepted",
+        )
+        evidence_b = RunEvidenceRef(
+            input_id="input-b",
+            evidence_id="evidence-b",
+            source_id="source-b",
+            source_artifact_id="artifact-source-b",
+            source_artifact_sha256=HASH_B,
+            extraction_artifact_id="artifact-extraction-b",
+            extraction_artifact_sha256=HASH_A,
+        )
+        first = RunManifest(
+            run_id="run-1",
+            case_id="case-1",
+            profile_id="commitment.quantity_threshold",
+            profile_version="0.1",
+            ruleset_version="commitment-judge/0.1",
+            as_of=T0,
+            software_commit_sha=COMMIT,
+            created_at=T0 + timedelta(seconds=1),
+            inputs=(),
+            evidence_refs=(evidence_b, evidence_a),
+            profile_input_sha256=HASH_A,
+        )
+        second = RunManifest(
+            run_id="run-1",
+            case_id="case-1",
+            profile_id="commitment.quantity_threshold",
+            profile_version="0.1",
+            ruleset_version="commitment-judge/0.1",
+            as_of=T0,
+            software_commit_sha=COMMIT,
+            created_at=T0 + timedelta(seconds=1),
+            inputs=(),
+            evidence_refs=(evidence_a, evidence_b),
+            profile_input_sha256=HASH_A,
+        )
+        self.assertEqual(first.manifest_sha256, second.manifest_sha256)
+        self.assertEqual(
+            first.to_dict()["evidence_refs"][0]["normalization_ids"],
+            ["norm-a", "norm-b"],
+        )
+        changed = RunManifest(
+            run_id="run-1",
+            case_id="case-1",
+            profile_id="commitment.quantity_threshold",
+            profile_version="0.1",
+            ruleset_version="commitment-judge/0.1",
+            as_of=T0,
+            software_commit_sha=COMMIT,
+            created_at=T0 + timedelta(seconds=1),
+            inputs=(),
+            evidence_refs=(evidence_a, evidence_b),
+            profile_input_sha256=HASH_B,
+        )
+        self.assertNotEqual(first.manifest_sha256, changed.manifest_sha256)
+
+    def test_run_evidence_ref_rejects_duplicate_normalizations_and_bad_hashes(self):
+        with self.assertRaises(RuntimeContractError):
+            RunEvidenceRef(
+                input_id="input-1",
+                evidence_id="evidence-1",
+                source_id="source-1",
+                source_artifact_id="source-artifact",
+                source_artifact_sha256="not-a-sha",
+                extraction_artifact_id="extraction-artifact",
+                extraction_artifact_sha256=HASH_A,
+            )
+        with self.assertRaises(RuntimeContractError):
+            RunEvidenceRef(
+                input_id="input-1",
+                evidence_id="evidence-1",
+                source_id="source-1",
+                source_artifact_id="source-artifact",
+                source_artifact_sha256=HASH_A,
+                extraction_artifact_id="extraction-artifact",
+                extraction_artifact_sha256=HASH_B,
+                normalization_ids=("norm-1", "norm-1"),
+            )
 
     def test_manifest_rejects_non_git_commit_reference(self):
         with self.assertRaises(RuntimeContractError):
