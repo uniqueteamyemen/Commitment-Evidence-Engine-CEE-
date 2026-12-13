@@ -325,7 +325,7 @@ class MatchingContractIntegrationTests(unittest.TestCase):
 
         title_binding = matched["left"]["field_bindings"]["thesis_title"][0]
         self.assertEqual(title_binding["raw_value"], "Distributed Systems")
-        self.assertEqual(title_binding["source_binding"]["left"]["value_selector"]["path"], [5])
+        self.assertEqual(title_binding["source_binding"]["value_selector"]["path"], [5])
         self.assertTrue(title_binding["input_sha256"])
         self.assertTrue(title_binding["output_sha256"])
         self.assertTrue(title_binding["source_artifact_sha256"])
