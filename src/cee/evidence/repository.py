@@ -30,7 +30,7 @@ class EvidenceAlreadyReviewedError(RuntimeError):
 
 
 class EvidenceRepository:
-    """Persist evidence rows without mutating source or extraction artifacts."""
+    """Persist evidence registrations and one-time review decisions in MySQL."""
 
     def __init__(self, session_factory: Any) -> None:
         self._session_factory = session_factory
@@ -190,7 +190,6 @@ class EvidenceRepository:
             if row is None:
                 raise EvidenceNotFoundError(evidence_id)
             return row
-
 
     def decide_for_case(
         self,
