@@ -214,10 +214,12 @@ def build_evidence_router(
             if result["idempotent_replay"]:
                 response.status_code = 200
             return result
-        except EvidenceNotFoundError as exc:
-            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except (EvidenceNotFoundError, EvidenceInputNotFoundError, EvidenceExtractionNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail="evidence or source not found") from exc
         except EvidenceNormalizationConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EvidenceIntegrityError as exc:
+            raise HTTPException(status_code=500, detail="stored evidence failed lineage or integrity verification") from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
