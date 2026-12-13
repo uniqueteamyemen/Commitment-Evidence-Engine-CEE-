@@ -202,8 +202,8 @@ class EvidenceRepository:
         actor_id: str,
         reason: str,
         decision_json: dict[str, Any],
-    ) -> tuple[EvidenceRecordRow, ReviewEventRow]:
-        """Apply one decision to pending evidence and append its audit event atomically."""
+    ) -> tuple[EvidenceRecordRow, ReviewEventRow, bool]:
+        """Apply one pending-evidence decision, with exact-request replay support."""
         with self._session_factory() as session, session.begin():
             row = session.execute(
                 select(EvidenceRecordRow).where(
@@ -215,6 +215,26 @@ class EvidenceRepository:
             if row is None:
                 raise EvidenceNotFoundError(evidence_id)
             if row.review_state != "pending":
+                existing_event = None
+                if row.decision_id:
+                    existing_event = session.execute(
+                        select(ReviewEventRow).where(
+                            ReviewEventRow.review_event_id == row.decision_id,
+                            ReviewEventRow.tenant_id == tenant_id,
+                            ReviewEventRow.case_id == case_id,
+                            ReviewEventRow.target_type == "evidence",
+                            ReviewEventRow.target_id == evidence_id,
+                        )
+                    ).scalar_one_or_none()
+                if (
+                    existing_event is not None
+                    and existing_event.action == action
+                    and existing_event.actor_id == actor_id
+                    and existing_event.reason == reason
+                    and canonical_bytes(existing_event.decision_json)
+                    == canonical_bytes(decision_json)
+                ):
+                    return row, existing_event, True
                 raise EvidenceAlreadyReviewedError(evidence_id)
 
             now = datetime.now(timezone.utc)
@@ -236,7 +256,7 @@ class EvidenceRepository:
             row.decision_id = event.review_event_id
             session.add(event)
             session.flush()
-            return row, event
+            return row, event, False
 
     def list_review_events_for_evidence(
         self,
