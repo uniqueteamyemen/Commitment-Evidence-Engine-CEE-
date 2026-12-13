@@ -500,9 +500,9 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         public_page = "https://example.test/public.html"
         private_page = "https://example.test/private/record.html"
         robots_body = (
-            b"User-agent: *\\n"
-            b"Disallow: /private\\n"
-            b"Sitemap: https://example.test/sitemap.xml\\n"
+            b"User-agent: *\n"
+            b"Disallow: /private\n"
+            b"Sitemap: https://example.test/sitemap.xml\n"
         )
         sitemap_body = (
             b'<?xml version="1.0"?>'
