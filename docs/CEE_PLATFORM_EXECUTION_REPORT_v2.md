@@ -169,9 +169,9 @@ Sitemap acquisition is a core platform capability, not a special domain profile.
 
 ### Phase D — Extraction
 
-**Implementation status:** implemented in open PR #19 (`feat/phase-d-format-aware-extraction-v1`), not yet merged. Final consolidated product-code tree commit `5fb4489d976b8215c3103c9a35aa179e53d31ae3` passed Kernel run `49052549855` (132 unit tests) and MySQL/API run `49052549852` (58 integration tests); Alembic reported no new upgrade operations. The MySQL suite includes hard-process-exit recovery, legacy C1 source-observation backfill, deduplicated-source lineage, and extraction runtime verification. The result contract uses explicit locator_type, native/OCR text provenance, decimal-safe canonical values, source_id/extraction_id separation, and a composite extractor_version with parser/runtime versions.
+**Implementation status: MERGED — 2026-12-13.** PR #19 was merged into main at `c9f6290a1a649365c9c5608f8386003c7c9d04d2`. Post-merge verification on that merge commit passed: Kernel run `49054696097` (132 unit tests), MySQL/API run `49054696075` (58 integration tests; no new Alembic upgrade operations), and Frontend run `49054696077` (React/TypeScript production build).
 
-The implementation reuses the existing `JobStage.EXTRACTION`, worker, artifact store, and MySQL tables. It stores canonical extraction results as child artifacts and records source-observation lineage. It now supplies the Phase E anchor components separately: upstream Phase C `source_id`, deterministic `extraction_id`, composite `extractor_version` with actual parser/runtime versions, explicit `locator_type`, and locator value.
+The merged implementation reuses the existing `JobStage.EXTRACTION`, worker, artifact store, and MySQL tables. It stores canonical extraction results as child artifacts and records source-observation lineage. Its Phase E anchor components are separate: upstream Phase C `source_id`, deterministic `extraction_id`, composite `extractor_version` with actual parser/runtime versions, explicit `locator_type`, and locator value.
 
 Built-in adapters cover all planned formats:
 - PDF: page-level text and table regions with bounding boxes;
@@ -188,18 +188,26 @@ The PDF implementation uses pdfplumber/pdfminer.six and does not include PyMuPDF
 
 To align upstream source identity with Phase E, this PR also creates a C1 file_upload source observation atomically with new local upload metadata and lazily backfills historical C1 uploads without altering original artifact bytes. Separate Phase C source observations that share one deduplicated artifact receive separate extraction identities; their provenance is not collapsed.
 
-PR #19 remains open and unmerged. The report's manually controlled checklist boxes remain unchanged.
+PR #19 is merged. The report's manually controlled checklist boxes remain unchanged.
 
 ### Phase E — Evidence, lineage, and normalization
 
-Build the common services that connect acquired material to useful evidence:
+**Status: NEXT IMPLEMENTATION PHASE — not yet implemented as an end-to-end service.** Phase A–D foundations already present and must be reused rather than rebuilt:
 
-- artifact and evidence registration;
-- exact source locators and parent/child derivation links;
-- source lineage, including records that share an upstream source;
-- duplicate handling that avoids double-counting without deleting submission history;
-- normalized dates, quantities, units, currencies, identifiers, parties, and event records;
-- user-facing inspection and correction/review screens.
+- `artifacts`, `input_artifacts`, and immutable parent/child artifact links preserve original and derived bytes and their hashes;
+- `source_observations` preserves C1 upload, C2 acquisition, and Phase D extraction identities;
+- Phase D extraction packages expose `source_id`, `extraction_id`, `extractor_version`, `locator_type`, and `locator`;
+- `EvidenceRecordRow` and `ReviewEventRow` are already defined in the persistence model and initial migration. They are schema foundations, not a completed Evidence Registry: the tenant-scoped evidence repository, service, API operations, and review flow still need implementation.
+
+Implement Phase E in connected increments:
+
+1. **Evidence registration and exact anchors.** Convert a selected Phase D segment into an immutable evidence record. Store the extraction-result artifact as the evidence artifact; keep the upstream Phase C `source_id` in the evidence record's source FK; preserve `extraction_id`, `segment_id`, `extractor_version`, source SHA-256, `locator_type`, and locator value in its provenance/locator payload. This preserves both source identities without conflating the original source observation with the extraction observation. Registration must be tenant/case scoped and idempotent.
+2. **Lineage and duplicate semantics.** Preserve parent/child artifact lineage and multiple source observations that point to identical bytes. A duplicate may be recognized or linked, but submission/source history and evidence provenance must not be deleted or collapsed. Avoid double-counting at the evidence/profile layer without imposing a universal max/sum rule.
+3. **Review and audit trail.** Activate `EvidenceRecordRow` and append-only `ReviewEventRow` for explicit review decisions, reviewer identity, time, reason, and decision payload. A stored or extracted item is not automatically accepted evidence.
+4. **Normalization.** Add deterministic, versioned transformations for dates, quantities, units, currencies, identifiers, parties, and event records. Preserve raw extracted values and their source anchors alongside normalized values and transformation provenance; never overwrite the source or extraction artifact.
+5. **Inspection and correction workflows.** Expose tenant-scoped APIs and user-facing views to inspect the extracted segment, original source, lineage, evidence status, review history, and normalization/correction provenance.
+
+**First Phase E implementation slice:** establish the Evidence Registry repository/service/API contract and integration tests for one segment → one evidence record → exact source and extraction lineage → idempotent replay. Do not recreate the existing evidence/review tables or start with a broad normalization engine before this evidence anchor path is working.
 
 The idea of an upstream source group is useful provenance metadata. Its effect on a domain judgment belongs to the selected profile; a universal max/sum rule should not be imposed on the shared platform.
 
@@ -355,6 +363,6 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 
 ## 10. Immediate next implementation task
 
-**Phases A and B remain closed. C1/C2 product implementation is merged on main at `089f7dbd9fbf88ccee79ebe557b4156fb152d162` (PRs #17 and #18). The immediate implementation task is Phase D — format-aware extraction, currently open as PR #19.**
+**Phases A and B remain closed. C1/C2 (PRs #17 and #18) and Phase D (PR #19) are merged. Current main: `c9f6290a1a649365c9c5608f8386003c7c9d04d2`. The immediate implementation task is Phase E — Evidence Registry, lineage, and normalization.**
 
-Kernel and MySQL/API CI have passed on PR #19's consolidated product-code tree (132 unit tests and 58 integration tests, including canonical numeric extraction, legacy C1 source-observation backfill, deduplicated-source lineage, and process-crash recovery). Keep PR #19 open and unmerged until the user authorizes the merge. The proposed path covers PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON, plus optional OCR, with source locators and parent-artifact lineage. Keep extraction separate from normalization, evidence admission/review, and profile execution. Preserve the C2.1 backlog items about robots redirect scope and `_matching_job` query performance. Keep the existing modular-monolith architecture and reuse the current worker and artifact store; do not add a queue broker without measured need. All manually controlled checklist boxes remain unchanged.
+Post-merge verification for Phase D passed on the main merge commit: Kernel run `49054696097` (132 tests), MySQL/API run `49054696075` (58 integration tests; no new migration operations), and Frontend run `49054696077` (production build). Start Phase E by implementing the evidence registration path on the existing `EvidenceRecordRow` and `ReviewEventRow` schema foundations. Reuse Phase A–D artifact/source/extraction lineage; do not rebuild those layers. First prove one extracted segment can be registered as an immutable evidence record with exact source_id, extraction_id, extractor_version, locator_type, locator, and idempotent replay. Then add review/audit operations, duplicate-safe lineage semantics, versioned normalization, and inspection/correction workflows. Keep extraction separate from normalization and judgment; preserve the C2.1 backlog items about robots redirect scope and `_matching_job` query performance. Keep the existing modular-monolith architecture and reuse the current worker and artifact store; do not add a queue broker without measured need. All manually controlled checklist boxes remain unchanged.

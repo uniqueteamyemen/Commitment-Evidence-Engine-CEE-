@@ -1,6 +1,6 @@
 # Phase D — Format-aware Extraction
 
-**Status:** Implemented on branch feat/phase-d-format-aware-extraction-v1; awaiting exact-head pull-request CI and review. This document describes the proposed branch implementation, not a claim that it is merged or deployed.
+**Status: MERGED — 2026-12-13.** PR #19 merged into main at `c9f6290a1a649365c9c5608f8386003c7c9d04d2`. Post-merge CI passed: Kernel run `49054696097` (132 tests), MySQL/API run `49054696075` (58 tests; no new Alembic operations), and Frontend run `49054696077` (React/TypeScript production build). This document describes the merged implementation.
 
 ## Purpose and boundary
 
