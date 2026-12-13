@@ -120,6 +120,84 @@ class AcquisitionUnitTests(unittest.TestCase):
         self.assertEqual(blocked.exception.code, "UNSAFE_REDIRECT")
         self.assertEqual(len(calls), 1)
 
+    def test_redirect_follows_allowlisted_cross_authority_and_reports_each_hop(self):
+        origin_url = "http://example.test/robots.txt"
+        policy_url = "http://policy.example.net/robots.txt"
+        resolved_hosts = []
+        connected_addresses = []
+        requested_hops = []
+        policy_body = b"User-agent: *\\nDisallow: /private\\n"
+
+        def resolver(host, port, type):
+            resolved_hosts.append((host, port))
+            address = "8.8.8.8" if host == "example.test" else "9.9.9.9"
+            return [dns_record(address, port)]
+
+        def connector(address, timeout):
+            connected_addresses.append(address)
+            if address[0] == "8.8.8.8":
+                response = (
+                    b"HTTP/1.1 302 Found\\r\\n"
+                    b"Location: http://policy.example.net/robots.txt\\r\\n"
+                    b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+                )
+            else:
+                response = (
+                    b"HTTP/1.1 200 OK\\r\\n"
+                    + f"Content-Length: {len(policy_body)}\\r\\n".encode("ascii")
+                    + b"Content-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n"
+                    + policy_body
+                )
+            return FakeSocket(response)
+
+        fetcher = SafeHTTPFetcher(resolver=resolver, connector=connector)
+        result = fetcher.fetch(
+            origin_url,
+            allowed_domains=["example.test", "policy.example.net"],
+            request_hook=requested_hops.append,
+        )
+
+        self.assertEqual(result.requested_url, origin_url)
+        self.assertEqual(result.final_url, policy_url)
+        self.assertEqual(result.redirects, (origin_url,))
+        self.assertEqual(result.body, policy_body)
+        self.assertEqual(
+            resolved_hosts,
+            [("example.test", 80), ("policy.example.net", 80)],
+        )
+        self.assertEqual(
+            connected_addresses,
+            [("8.8.8.8", 80), ("9.9.9.9", 80)],
+        )
+        self.assertEqual(requested_hops, [origin_url, policy_url])
+
+    def test_redirect_to_authority_outside_allowlist_is_rejected_before_dns(self):
+        resolver_hosts = []
+        connector_calls = []
+
+        def resolver(host, port, type):
+            resolver_hosts.append(host)
+            return [dns_record("8.8.8.8", port)]
+
+        def connector(address, timeout):
+            connector_calls.append(address)
+            return FakeSocket(
+                b"HTTP/1.1 302 Found\\r\\n"
+                b"Location: http://policy.example.net/robots.txt\\r\\n"
+                b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+            )
+
+        fetcher = SafeHTTPFetcher(resolver=resolver, connector=connector)
+        with self.assertRaises(AcquisitionError) as blocked:
+            fetcher.fetch(
+                "http://example.test/robots.txt",
+                allowed_domains=["example.test"],
+            )
+
+        self.assertEqual(blocked.exception.code, "UNSAFE_REDIRECT")
+        self.assertEqual(resolver_hosts, ["example.test"])
+        self.assertEqual(connector_calls, [("8.8.8.8", 80)])
+
     def test_nonstandard_http_port_requires_explicit_server_configuration(self):
         fetcher = SafeHTTPFetcher(
             resolver=lambda *_args, **_kwargs: self.fail("DNS must not run for a blocked port"),
