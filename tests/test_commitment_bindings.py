@@ -103,7 +103,7 @@ class CommitmentSignalBindingTests(unittest.TestCase):
         row = event_normalization()
         row.value_type = "identifier"
         row.normalizer_id = "cee.identifier"
-        with self.assertRaisesRegex(ValueError, "not a CEE event normalization"):
+        with self.assertRaisesRegex(ValueError, "does not use the supported CEE event normalizer contract"):
             build_commitment_signals(
                 commitment_version_id="commitment-v1",
                 normalization_rows=[row],
