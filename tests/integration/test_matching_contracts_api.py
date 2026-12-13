@@ -196,6 +196,8 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         )
         left_extraction, left_segments = self.extract_csv(case_id, left_upload["input_id"])
         right_extraction, right_segments = self.extract_csv(case_id, right_upload["input_id"])
+        self.assertEqual(len(left_segments), 2, f"left CSV extraction segments: {left_segments!r}")
+        self.assertEqual(len(right_segments), 2, f"right CSV extraction segments: {right_segments!r}")
 
         # Only the first source row on each side is registered before the initial cutoff.
         left_first = self.register_csv_rows(
@@ -233,6 +235,8 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         right_later = self.register_csv_rows(
             case_id, right_upload["input_id"], right_extraction, right_segments[1:]
         )
+        self.assertEqual(len(left_later), 1, f"left later evidence: {left_later!r}")
+        self.assertEqual(len(right_later), 1, f"right later evidence: {right_later!r}")
 
         # Replaying the old cutoff must exclude later evidence and reproduce the exact first run.
         replay = self.client.post(endpoint, json=request_body)
@@ -256,7 +260,23 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         self.assertNotEqual(run["run_id"], initial_run["run_id"])
         matching = run["result"]["matching"]
         self.assertEqual(matching["left_summary"]["matched"], 1)
-        self.assertEqual(matching["left_summary"]["unmatched"], 1)
+        self.assertEqual(
+            matching["left_summary"]["unmatched"],
+            1,
+            repr({
+                "summary": matching["left_summary"],
+                "records": [
+                    {
+                        "status": item["status"],
+                        "reasons": item.get("left", {}).get("record_reasons"),
+                        "fields": item.get("left", {}).get("fields"),
+                        "issues": item.get("left", {}).get("field_binding_issues"),
+                    }
+                    for item in matching["left_records"]
+                ],
+                "coverage": run["result"]["input_coverage"],
+            }),
+        )
         self.assertEqual(matching["right_summary"]["matched"], 1)
         self.assertEqual(matching["right_summary"]["unmatched"], 1)
 
