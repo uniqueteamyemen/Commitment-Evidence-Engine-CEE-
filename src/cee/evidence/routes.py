@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from .repository import (
     EvidenceCaseNotFoundError,
+    EvidenceAlreadyReviewedError,
     EvidenceConflictError,
     EvidenceNotFoundError,
 )
@@ -20,6 +21,12 @@ from .service import (
     EvidenceSegmentNotFoundError,
     EvidenceService,
 )
+
+
+class EvidenceReviewRequest(BaseModel):
+    action: Literal["accept", "reject", "request_correction"]
+    reason: str = Field(min_length=1, max_length=2000)
+    decision_payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvidenceRegistrationRequest(BaseModel):
@@ -121,5 +128,56 @@ def build_evidence_router(
             )
         except EvidenceNotFoundError as exc:
             raise HTTPException(status_code=404, detail="evidence not found") from exc
+
+    @router.post(
+        "/cases/{case_id}/evidence/{evidence_id}/review",
+        status_code=201,
+    )
+    def decide_evidence(
+        case_id: str,
+        evidence_id: str,
+        request: EvidenceReviewRequest,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            return service.decide_evidence(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                evidence_id=evidence_id,
+                action=request.action,
+                actor_id=context.actor_id,
+                reason=request.reason,
+                decision_payload=request.decision_payload,
+            )
+        except EvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except EvidenceAlreadyReviewedError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="evidence already has a review decision",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/cases/{case_id}/evidence/{evidence_id}/review-events")
+    def list_review_events(
+        case_id: str,
+        evidence_id: str,
+        limit: int = Query(default=100, ge=1, le=250),
+        offset: int = Query(default=0, ge=0),
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            return service.list_review_events(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                evidence_id=evidence_id,
+                limit=limit,
+                offset=offset,
+            )
+        except EvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return router
