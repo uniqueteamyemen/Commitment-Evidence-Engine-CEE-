@@ -253,8 +253,26 @@ The following foundations were already present before PR #28 and must be reused 
 - **Generic manifest contract — implemented as a contract, not a connected service.** `RunInputRef` and immutable `RunManifest` record input hashes, evidence IDs, profile/ruleset versions, explicit `as_of`, software commit, and a canonical `manifest_sha256`. `tests/test_runtime_contracts.py::RunManifestTests` covers deterministic hashing and key validation.
 - **Generic run/result database schema — already migrated.** `RunManifestRow` and `AssessmentResultRow` exist in `src/cee/persistence/models.py`; `run_manifests` and `assessment_results` are created by migration `0001_initial_runtime.py`. These are schema foundations only: the current application repositories, services, and API do not write/read these generic profile-run rows.
 - **Matching-specific execution — implemented in PR #28.** The separate matching service persists `MatchingRunRow` with frozen contract identity, input/source snapshot, `as_of`, software/engine versions, result hash, and replay request. It exposes `POST .../matching-contracts/.../runs` and `GET /cases/{case_id}/matching-runs/{run_id}`; the GET path verifies stored result and run identity. The integration test replays the same request and cutoff and confirms the same run ID and result hash. This is a completed matching-run path, not the generic profile-registry run service.
+**Previously started Phase F implementation — existing branch, not yet merged:** `feat/phase-f-normalized-signals-commitment-run-v1`, head `7a4a79a14d6915a9548a90c657f180a289057482`. It contains 19 commits from merge-base `7e9aa4040b938654dc5696aae699ee3a42dac1eb`; compared with current `main` `a0ca92874e5e2ac65d084cee740401d5b2749317`, GitHub reports 19 commits ahead and 8 behind. No PR exists for this branch. All 19 commits were checked for commit statuses/check-runs and the exact head has no associated CI checks. The current workflows trigger on pull requests and on push to `main`, not on arbitrary branch pushes.
 
-**Integration still missing:** there is no generic service that resolves a case's `profile_id/profile_version` to an evaluator, loads the selected persisted evidence/signals, constructs and persists the generic `RunManifest` plus `AssessmentEnvelope`/result, and exposes profile-run status/results through the API. `JobStage.ASSESSMENT` and `JobStage.REPORTING` exist as stage values, but the worker requires explicit handler registration; the current built-in acquisition/extraction integrations do not supply a generic profile assessment/reporting handler. The generic run/result rows are not referenced by the application repositories or API. No human-readable report or export bundle is produced. Matching-run replay and retrieval remain scoped to the matching engine and do not replace historical profile-run replay.
+The branch contains a real **commitment-profile vertical slice**:
+- `src/cee/profiles/commitment_bindings.py` maps only versioned `cee.event` normalizations into typed `NormalizedSignal` records, preserves evidence/review references, and rejects future events through a no-lookahead check.
+- `src/cee/profiles/execution.py::CommitmentProfileRunService` loads tenant/case evidence and selected normalizations; re-inspects source/extraction artifacts; verifies raw/normalized hashes and locators; requires the frozen C0 statement to match the exact source-located text; constructs evidence/signals; and invokes the existing commitment evaluator.
+- `src/cee/runtime/repository.py::ProfileRunRepository` persists manifest/result atomically and provides tenant/case-scoped list/get; get verifies manifest, profile-input, and result hashes.
+- `src/cee/profiles/routes.py` provides `POST /cases/{case_id}/runs`, `GET /cases/{case_id}/runs`, and `GET /cases/{case_id}/runs/{run_id}`; FastAPI composition wires the service.
+- `test_verified_event_normalization_runs_commitment_profile_and_persists_result` exercises source-backed commitment, extraction, evidence review, event normalization, signal binding, assessment, persistence, list, and detail. A second integration test checks cross-tenant isolation. `tests/test_commitment_bindings.py` covers accepted/pending evidence, unsupported event types, and no-lookahead.
+
+**Stored CI history and replay evidence — branch attribution matters:**
+- **Phase C2:** [MySQL run 49031940459](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49031940459), branch `fix/c2-acquisition-scope-v1`, SHA `5e2b4c2e53ced1e7545c17383e9ba9d0cfc62ebd`: first MySQL attempt failed; second attempt succeeded.
+- **Phase D:** [MySQL run 49050954237](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49050954237), branch `feat/phase-d-format-aware-extraction-v1`, SHA `a1efeb1a2ddeadf22e929a66ce724fcfae1877d1`: first MySQL attempt failed; second attempt succeeded.
+- **Phase E Evidence Registry:** [MySQL run 49056423344](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49056423344), branch `feat/phase-e-evidence-registry-v1`, SHA `e474ffc62e3bc38ee4a65143647851da86cd67a0`: first MySQL attempt failed; second attempt succeeded.
+- **PR #28 matching engine:** 14 saved Actions run records across seven branch commit heads (seven successes and seven failures during iteration). The final exact PR head `ebf32ac205cdf18587be1a9be7d241ef6cbc5c0f` passed Kernel run [49160675138](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49160675138) (164 tests) and MySQL/API run [49160675140](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49160675140) (74 integration tests). The MySQL run includes `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay`, which repeats the request at the same `as_of` and verifies the same run ID and result hash.
+
+These failures, successes, retries, and replay checks are preserved evidence, but belong to the named C2, D, E, and PR #28 refs. **They are not CI runs for the Phase F commitment-run branch.** Do not transfer one branch's CI evidence to another.
+
+**Current `main` gap and existing implementation candidate:** the generic `run_manifests` / `assessment_results` rows are not yet connected to a profile-run repository/service/API on `main`. The separate Phase F branch above already implements a commitment-specific repository/service/API and wires it to those rows, but it must first be reconciled with current `main`, reviewed, and tested on its exact updated head. Do not recreate this work from scratch.
+
+After that branch is integrated, remaining platform-level gaps are: generic profile-registry dispatch beyond the commitment-only implementation; deciding/implementing durable worker execution for profile runs rather than the branch's synchronous HTTP request; human-readable and machine-readable exports; re-execution of a historical profile run from its stored manifest; and a unified activity timeline. `JobStage.ASSESSMENT` and `JobStage.REPORTING` exist, but no profile-assessment/reporting handlers are registered in the current worker. Matching-run replay remains specific to the matching engine; the commitment-run branch has list/detail retrieval but no historical profile-run replay.
 
 Connect the completed evidence flow to the existing profile registry:
 
@@ -383,36 +401,39 @@ Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four
 
 ### F. Profiles, reports, and history
 
-The six original acceptance rows below remain unchecked where the complete profile-level workflow is not yet wired. The completed foundation slices are checked separately so they are not mistaken for missing work and are not rebuilt.
+Phase F is partly implemented. The original high-level acceptance rows remain open until the complete capability is reconciled, verified, and integrated on `main`. The sub-items distinguish capabilities already on `main` from the substantial commitment-run candidate on the unmerged Phase F branch.
 
-- [ ] Durable profile execution service — generic case-to-profile orchestration, evaluator dispatch, evidence/signal loading, and durable worker/API flow remain to be connected.
-  - [x] Shared profile registry with implemented / experimental / reference-only lifecycle.
-  - [x] Callable commitment and research profile evaluators with a common sealed `AssessmentEnvelope`.
-  - [ ] Registry-to-evaluator dispatch and durable profile execution for a persisted case.
+- [ ] Durable profile execution service — overall acceptance remains open.
+  - [x] Shared profile registry with implemented / experimental / reference-only lifecycle (`main`).
+  - [x] Callable commitment and research profile evaluators with a common sealed `AssessmentEnvelope` (`main`).
+  - [x] Commitment-specific orchestration, evidence/normalization-to-signal binding, assessment invocation, and run persistence/list/detail API exist on `feat/phase-f-normalized-signals-commitment-run-v1`; branch is unmerged and exact-head CI is pending.
+  - [ ] Generic registry-to-evaluator dispatch beyond `commitment.quantity_threshold/0.1`.
+  - [ ] Durable worker/job execution for profile assessment; the branch currently executes synchronously within the HTTP request.
 
-- [ ] Run manifest and result persistence — the generic profile-run write/read path is not yet connected.
-  - [x] Immutable `RunInputRef` / `RunManifest` contract and canonical manifest hash.
-  - [x] Generic `run_manifests` and `assessment_results` database tables in migration `0001_initial_runtime`.
-  - [x] Separate matching-run persistence with input/source snapshot, result hash, and replay request (PR #28).
-  - [ ] Repository/service that stores and retrieves actual generic profile manifests and assessment results.
+- [ ] Run manifest and result persistence — foundations are implemented; integration on current `main` remains open.
+  - [x] Immutable `RunInputRef` / `RunManifest` contract and canonical manifest hash (`main`).
+  - [x] Generic `run_manifests` and `assessment_results` tables in migration `0001_initial_runtime` (`main`).
+  - [x] Separate matching-run persistence with input/source snapshot, result hash, and replay request (PR #28, `main`).
+  - [x] Commitment `ProfileRunRepository` atomic manifest/result write, list, and get implementation exists on the unmerged Phase F branch.
+  - [ ] Reconcile, CI-verify, and integrate the commitment profile-run repository/service into current `main`.
 
-- [ ] Result and exception inspection — the generic persisted profile-result view remains missing.
-  - [x] Hash-sealed `AssessmentEnvelope` carries run status, evidence IDs, warnings, limitations, and output hash.
-  - [x] Matching-run GET API returns the stored result and verifies result/run identity (PR #28).
-  - [ ] Case-scoped profile-run result and exception inspection, including missing inputs, conflicts, warnings, limitations, and source drill-down.
+- [ ] Result and exception inspection — partial implementation exists.
+  - [x] Hash-sealed `AssessmentEnvelope` carries run status, evidence IDs, warnings, limitations, and output hash (`main`).
+  - [x] Matching-run GET API verifies stored result/run identity (PR #28, `main`).
+  - [x] Commitment profile-run list/detail endpoints and persisted digest checks exist on the unmerged Phase F branch.
+  - [ ] Generic profile result/exception inspection and source drill-down on current `main`.
 
 - [ ] Human-readable and machine-readable export.
   - [ ] Human-readable report generation/export.
   - [ ] Machine-readable profile result and evidence-reference bundle export.
 
-- [ ] Historical run replay — matching-specific idempotent replay exists; generic profile replay from a stored `RunManifest` remains missing.
-  - [x] Matching run repeats the same request and `as_of` to the same run ID/result hash; verified by `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay`.
-  - [ ] Re-executable profile run from its stored manifest and frozen input/evidence references.
+- [ ] Historical run replay — matching-specific idempotent replay is implemented; generic profile replay remains open.
+  - [x] Matching run repeats the same request and `as_of` to the same run ID/result hash; verified by `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay` (PR #28).
+  - [ ] Re-executable profile run from its stored manifest and frozen input/evidence references. The Phase F branch currently generates a fresh UUID on each execution and has no manifest-replay endpoint.
 
 - [ ] General platform activity history — current records are resource-specific, not one platform-wide activity stream.
-  - [x] Append-only evidence review events and separate source-observation / job histories.
+  - [x] Append-only evidence review events and separate source-observation / job histories (`main`).
   - [ ] Unified case activity timeline covering intake, acquisition, extraction, evidence, normalization, review, profile runs, and exports.
-
 ### G. Frontend and operations
 
 - [ ] Complete React user workflow connected to the API.
@@ -434,10 +455,11 @@ The six original acceptance rows below remain unchecked where the complete profi
 
 **Verified main baseline:** `a0ca92874e5e2ac65d084cee740401d5b2749317`. Phases A, B, and D remain closed. Phase C's six input/acquisition checklist items and Phase E's four evidence/lineage/normalization/inspection checklist items are now marked complete based on the merged implementations and their recorded tests. PR #28 is merged and adds the deterministic matching-contract vertical slice; its post-merge evidence is recorded above. There were no open pull requests at this verified main baseline.
 
-**Next implementation task from the existing Phase F plan:** connect the already implemented profile registry, callable commitment/research evaluators, sealed `AssessmentEnvelope`, `RunManifest` contract, and existing `RunManifestRow` / `AssessmentResultRow` schema into one generic profile-run service. It should select the case's installed profile, resolve and validate the evaluator, load the case's eligible evidence/signals at the explicit `as_of`, persist the frozen manifest and result, and expose the run and its exceptions through a tenant-scoped API. Reuse the durable worker/job foundation where the execution requires it. Do not rebuild the profile registry, evaluators, manifest contract, schema, or PR #28 matching-run path.
+**Next implementation task from the existing Phase F work:** do not rebuild the commitment-run service. Reconcile the existing `feat/phase-f-normalized-signals-commitment-run-v1` branch (head `7a4a79a14d6915a9548a90c657f180a289057482`) with current `main` (`a0ca92874e5e2ac65d084cee740401d5b2749317`). The branch contains 19 commits from merge-base `7e9aa4040b938654dc5696aae699ee3a42dac1eb`; relative to current `main`, it is 19 commits ahead and 8 behind. It has no PR, and its exact 19 commits have no associated Actions/check-run records. The stored C2/D/E retries and PR #28 matching replay evidence above are predecessor/component evidence only, not CI verification of this Phase F branch.
 
-After that service is integrated, complete the profile-level report/export path and replay from stored manifests. The matching-specific result retrieval and same-request replay delivered by PR #28 are already complete for that engine; they do not yet provide generic profile-run exports or profile-run replay. The overall Phase F acceptance rows stay open until their stated end-to-end scope is met.
+Review the branch against PR #28 and the current evidence/normalization services, resolve the divergence, then open a feature PR so the repository's pull-request workflows execute. Run and review Kernel, MySQL/API integration, migration parity/revision, and Frontend gates on the exact reconciled head. Its integration and tenant-isolation tests are present but are not yet verified by GitHub Actions on that head. Do not merge until the exact reconciled head and all required checks have been reviewed.
 
+The existing branch delivers a commitment-only first run slice: verified evidence and event normalizations → `NormalizedSignal` binding → unchanged commitment judge → stored manifest/result → list/detail APIs. It does not yet supply generic profile dispatch, a durable assessment worker handler, profile-level export, or manifest-based historical profile replay. The matching engine's idempotent replay on PR #28 is separate and already tested. After this slice is safely integrated, continue the still-open Phase F items: profile-level human/machine exports, replay from the stored profile manifest, generic dispatch beyond the commitment profile, and unified activity history.
 **Researcher/source-matching dependency:** before implementing that specific researcher path, return to open Issue #26 and the unmerged PR #13 draft, decide whether to adopt, amend, or replace it, and review Arabic/multilingual tokenization and normalization. This is a dependency for that path, not a new global gate for unrelated Phase F profile execution.
 
 The worker-claim, robots-redirect-scope, and `_matching_job` query-cost C2.1 items are closed by PRs #22 and #23. PR #23's MySQL run `49059613652` passed 63 integration tests with no new migration operations; Kernel run `49059613668` passed 134 tests. PRs #6, #13, and #16 remain closed without merge; Issue #26 remains open as the recorded researcher/source-matching dependency. The existing modular-monolith architecture remains in place.
