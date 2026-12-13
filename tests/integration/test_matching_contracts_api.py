@@ -185,14 +185,14 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         left_upload = self.upload_csv(
             case_id,
             "left-theses.csv",
-            "TH-001,STU-009,PROG-CS,UNI-01,Master,Distributed Systems,2020-06-01\\n"
-            "TH-002,STU-010,PROG-NET,UNI-02,Master,Quantum Networks,2021-05-15\\n",
+            "TH-001,STU-009,PROG-CS,UNI-01,Master,Distributed Systems,2020-06-01\n"
+            "TH-002,STU-010,PROG-NET,UNI-02,Master,Quantum Networks,2021-05-15\n",
         )
         right_upload = self.upload_csv(
             case_id,
             "right-theses.csv",
-            "TH-001,STU-009,PROG-CS,UNI-01,Master,Distributed Computing,2020-06-01\\n"
-            "TH-003,STU-011,PROG-CLD,UNI-03,Master,Cloud Storage,2022-03-22\\n",
+            "TH-001,STU-009,PROG-CS,UNI-01,Master,Distributed Computing,2020-06-01\n"
+            "TH-003,STU-011,PROG-CLD,UNI-03,Master,Cloud Storage,2022-03-22\n",
         )
         left_extraction, left_segments = self.extract_csv(case_id, left_upload["input_id"])
         right_extraction, right_segments = self.extract_csv(case_id, right_upload["input_id"])
