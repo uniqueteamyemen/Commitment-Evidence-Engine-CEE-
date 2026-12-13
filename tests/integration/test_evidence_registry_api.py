@@ -4,6 +4,8 @@ import io
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -122,6 +124,16 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
             "extraction_id": extraction["extraction_id"],
             "segment_id": segment["segment_id"],
         })
+
+    def create_pending_evidence(self, case_id):
+        uploaded, _ = self.upload_text(case_id)
+        extraction = self.create_extractions(case_id, uploaded["input_id"])[0]
+        segment = self.segments(
+            case_id, uploaded["input_id"], extraction["extraction_id"]
+        )["segments"][0]
+        response = self.register(case_id, uploaded["input_id"], extraction, segment)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
 
     def test_registers_exact_segment_and_idempotent_replay_preserves_pending_state(self):
         case_id = self.create_case()
@@ -265,6 +277,228 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
                 )
             ).scalar_one()
         self.assertEqual(count, 0)
+
+
+    def test_review_decision_updates_pending_state_and_appends_audit_event(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        self.assertEqual(evidence["review_state"], "pending")
+
+        response = self.client.post(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review",
+            json={
+                "action": "accept",
+                "reason": "The selected passage matches the source record.",
+                "decision_payload": {
+                    "checks": ["source_match", "locator_confirmed"],
+                    "review_schema": "v1",
+                },
+                "actor_id": "untrusted-body-actor",
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        result = response.json()
+        reviewed = result["evidence"]
+        event = result["review_event"]
+
+        self.assertEqual(reviewed["review_state"], "accepted")
+        self.assertEqual(reviewed["reviewer_id"], self.actor_id)
+        self.assertEqual(reviewed["decision_id"], event["review_event_id"])
+        self.assertIsNotNone(reviewed["reviewed_at"])
+        self.assertEqual(event["target_type"], "evidence")
+        self.assertEqual(event["target_id"], evidence["evidence_id"])
+        self.assertEqual(event["action"], "accept")
+        self.assertEqual(event["actor_id"], self.actor_id)
+        self.assertEqual(
+            event["reason"],
+            "The selected passage matches the source record.",
+        )
+        self.assertEqual(event["decision"], {
+            "contract": "cee-review-decision-v1",
+            "previous_state": "pending",
+            "resulting_state": "accepted",
+            "payload": {
+                "checks": ["source_match", "locator_confirmed"],
+                "review_schema": "v1",
+            },
+        })
+        self.assertIsNotNone(event["created_at"])
+
+        history = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual((history.json()["total"], history.json()["returned"]), (1, 1))
+        self.assertEqual(
+            history.json()["results"][0]["review_event_id"],
+            event["review_event_id"],
+        )
+
+        with self.session_factory() as session:
+            event_count = session.execute(
+                select(func.count()).select_from(ReviewEventRow).where(
+                    ReviewEventRow.tenant_id == self.tenant_id,
+                    ReviewEventRow.case_id == case_id,
+                    ReviewEventRow.target_id == evidence["evidence_id"],
+                )
+            ).scalar_one()
+        self.assertEqual(event_count, 1)
+
+    def test_correction_request_is_recorded_and_second_decision_is_rejected(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review"
+
+        first = self.client.post(endpoint, json={
+            "action": "request_correction",
+            "reason": "The extracted value needs source-level clarification.",
+            "decision_payload": {"field": "value", "issue": "ambiguous"},
+        })
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(first.json()["evidence"]["review_state"], "needs_correction")
+        self.assertEqual(
+            first.json()["review_event"]["decision"]["resulting_state"],
+            "needs_correction",
+        )
+
+        second = self.client.post(endpoint, json={
+            "action": "accept",
+            "reason": "Retry must not overwrite the first review decision.",
+        })
+        self.assertEqual(second.status_code, 409, second.text)
+
+        current = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+        )
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["review_state"], "needs_correction")
+        history = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["total"], 1)
+        self.assertEqual(history.json()["results"][0]["action"], "request_correction")
+
+    def test_concurrent_review_decisions_append_exactly_one_event(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        barrier = Barrier(2)
+
+        def submit_decision(action, reason):
+            app = create_app(
+                session_factory=self.session_factory,
+                storage=self.storage,
+                context_provider=lambda: RequestContext(
+                    tenant_id=self.tenant_id, actor_id=self.actor_id,
+                ),
+            )
+            client = TestClient(app)
+            try:
+                barrier.wait(timeout=5)
+                return client.post(
+                    f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review",
+                    json={"action": action, "reason": reason},
+                )
+            finally:
+                client.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(
+                lambda item: submit_decision(*item),
+                (
+                    ("accept", "Concurrent acceptance attempt."),
+                    ("reject", "Concurrent rejection attempt."),
+                ),
+            ))
+
+        self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
+        history = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["total"], 1)
+        self.assertIn(
+            history.json()["results"][0]["action"],
+            {"accept", "reject"},
+        )
+
+        current = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+        )
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertIn(current.json()["review_state"], {"accepted", "rejected"})
+        self.assertEqual(
+            current.json()["decision_id"],
+            history.json()["results"][0]["review_event_id"],
+        )
+
+    def test_review_and_audit_history_are_tenant_scoped(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        foreign_tenant = f"tenant-{uuid4().hex}"
+        with self.session_factory() as session, session.begin():
+            session.add(TenantRow(
+                tenant_id=foreign_tenant, name="Foreign review tenant", created_at=NOW
+            ))
+        other_root = tempfile.TemporaryDirectory(prefix="cee-other-review-")
+        other = TestClient(create_app(
+            session_factory=self.session_factory,
+            storage=LocalFilesystemArtifactStorage(other_root.name),
+            context_provider=lambda: RequestContext(
+                tenant_id=foreign_tenant, actor_id="foreign-reviewer",
+            ),
+        ))
+        try:
+            endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+            denied_decision = other.post(
+                endpoint + "/review",
+                json={"action": "accept", "reason": "Cross-tenant attempt."},
+            )
+            denied_history = other.get(endpoint + "/review-events")
+            self.assertEqual(denied_decision.status_code, 404)
+            self.assertEqual(denied_history.status_code, 404)
+        finally:
+            other.close()
+            other_root.cleanup()
+
+        owner_record = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+        )
+        self.assertEqual(owner_record.status_code, 200, owner_record.text)
+        self.assertEqual(owner_record.json()["review_state"], "pending")
+        owner_history = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
+        )
+        self.assertEqual(owner_history.status_code, 200, owner_history.text)
+        self.assertEqual(owner_history.json()["total"], 0)
+
+    def test_invalid_review_request_does_not_change_pending_evidence(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review"
+
+        invalid_action = self.client.post(endpoint, json={
+            "action": "maybe",
+            "reason": "This action is not part of the review contract.",
+        })
+        self.assertEqual(invalid_action.status_code, 422)
+
+        blank_reason = self.client.post(endpoint, json={
+            "action": "reject",
+            "reason": "   ",
+        })
+        self.assertEqual(blank_reason.status_code, 422)
+
+        current = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+        )
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["review_state"], "pending")
+        history = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["total"], 0)
 
 
 if __name__ == "__main__":
