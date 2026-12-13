@@ -157,6 +157,13 @@ The implementation includes the `cee-worker` command, explicit stage-handler reg
 
 In-task Sitemap resume is present: completed pages are skipped, and verified Sitemap artifacts are reused on retry. Direct URL idempotency and capture deduplication are also implemented. Keep the user's C2.1 observations about robots behavior on redirect targets and `_matching_job` query optimization in the backlog; neither blocks Phase D. The C checkboxes below remain user-controlled and are intentionally unchanged.
 
+#### C2.1 backlog — investigate intermittent concurrent worker claims
+
+- [ ] Investigate the intermittent MySQL worker-claim test result in a session separate from PR #20: `tests/integration/test_pipeline_jobs.py::PipelineJobIntegrationTests::test_two_workers_atomically_claim_distinct_jobs`.
+- Observed evidence on 2026-12-13: the test passed in MySQL/API run [49056269987](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49056269987) (62 tests); it failed once in attempt 1 of run [49056423344](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49056423344) at the assertion that both workers received a job; attempt 2 of the same run passed the test and all 62 integration tests ([successful job](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49056423344/job/150897852133)). The failure is intermittent evidence, not a diagnosis.
+- Inspect both possibilities without weakening the contract: a real race in atomic claiming/lease allocation, or nondeterminism in the integration test's concurrency setup. Preserve the assertions that both jobs are claimed exactly once and that lease tokens differ. If product behavior is at fault, fix it with a targeted regression; if the test harness is at fault, make its overlap/synchronization deterministic while retaining the behavioral assertions.
+- Keep this investigation and any resulting worker/test fix out of PR #20. It does not block the Evidence Registry increment; do not change worker code until the separate investigation establishes the cause.
+
 Expand intake to the complete platform input surface:
 
 - single and multiple file uploads;
