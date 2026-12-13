@@ -270,7 +270,7 @@ The branch contains a real **commitment-profile vertical slice**:
 
 These failures, successes, retries, and replay checks are preserved evidence, but belong to the named C2, D, E, and PR #28 refs. **They are not CI runs for the Phase F commitment-run branch.** Do not transfer one branch's CI evidence to another.
 
-**Repository-wide Actions snapshot:** the repository query returned 412 saved workflow-run records: 328 successes, 83 failures, and 1 skipped run. Three records are explicit rerun attempts (C2, D, and E); each first MySQL attempt failed and its second attempt succeeded. These counts describe workflow records across all branches, not unique product tests or Phase F acceptance. The current Phase F branch has no recorded workflow-run/check-run records.
+**Repository-wide Actions evidence:** aggregate workflow totals are intentionally not recorded because the Actions history changes as new runs and retries are created. The three explicit C2, D, and E MySQL reruns are linked above by their exact run IDs; each first attempt failed and its second attempt succeeded. The Phase F branch's exact head has no recorded workflow-run/check-run records.
 
 **Replay distinctions:** (1) CI rerun repeats a failed workflow/job; (2) PR #28's matching idempotent replay repeats the same matching request and `as_of`, returning the same matching `run_id` and result hash; (3) the Phase F branch's GET list/detail endpoints retrieve previously persisted profile-run records, but it does not yet rerun a prior profile assessment from its stored manifest.
 
