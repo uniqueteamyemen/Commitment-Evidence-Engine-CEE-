@@ -440,6 +440,77 @@ class EvidenceService:
             "created_at": row.created_at,
         }
 
+    def _load_evidence_segment(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+    ) -> tuple[EvidenceRecordRow, dict[str, Any], Any]:
+        """Reload the verified extraction and return the exact value linked by E."""
+        evidence = self.repository.get_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        provenance = evidence.provenance_json
+        if not isinstance(provenance, dict):
+            raise EvidenceIntegrityError("Evidence provenance is not a JSON object.")
+        source_details = provenance.get("source")
+        extraction_details = provenance.get("extraction")
+        segment_details = provenance.get("segment")
+        if not all(isinstance(item, dict) for item in (source_details, extraction_details, segment_details)):
+            raise EvidenceIntegrityError("Evidence provenance is missing source, extraction, or segment identity.")
+
+        source_id = self._required_text(source_details.get("source_id"), "evidence source ID")
+        extraction_id = self._required_text(extraction_details.get("extraction_id"), "evidence extraction ID")
+        segment_id = self._required_text(segment_details.get("segment_id"), "evidence segment ID")
+        source_observation = self.extraction_repository.get_source_observation_by_id(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            source_observation_id=source_id,
+        )
+        if source_observation is None:
+            raise EvidenceIntegrityError("Evidence source observation is missing or no longer acquired.")
+
+        context = self._load_extraction(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=source_observation.input_id,
+            extraction_id=extraction_id,
+        )
+        if (
+            evidence.source_id != context["source_id"]
+            or evidence.artifact_id != context["extraction_artifact"].artifact_id
+            or source_details.get("artifact_id") != context["source_artifact"].artifact_id
+            or source_details.get("artifact_sha256") != context["source_artifact"].artifact_sha256
+            or extraction_details.get("artifact_id") != context["extraction_artifact"].artifact_id
+            or extraction_details.get("artifact_sha256") != context["extraction_artifact"].artifact_sha256
+        ):
+            raise EvidenceIntegrityError("Evidence provenance no longer matches the verified extraction lineage.")
+
+        matches = [
+            item for item in context["segments"]
+            if isinstance(item, dict) and item.get("segment_id") == segment_id
+        ]
+        if len(matches) != 1:
+            raise EvidenceIntegrityError("Evidence segment is absent or duplicated in its extraction package.")
+        segment = matches[0]
+        locator = evidence.locator_json
+        if (
+            not isinstance(locator, dict)
+            or segment.get("locator_type") != locator.get("locator_type")
+            or canonical_bytes(segment.get("locator")) != canonical_bytes(locator.get("locator"))
+            or segment.get("kind") != segment_details.get("kind")
+        ):
+            raise EvidenceIntegrityError("Evidence locator or segment kind differs from the immutable extraction package.")
+
+        try:
+            raw_value = json.loads(canonical_bytes(segment.get("value")).decode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise EvidenceIntegrityError("Extracted segment value is not canonical JSON.") from exc
+        return evidence, segment, raw_value
+
     def normalize_evidence_value(
         self,
         *,
@@ -448,16 +519,15 @@ class EvidenceService:
         evidence_id: str,
         value_path: str,
         value_type: str,
-        raw_value: Any,
     ) -> dict[str, Any]:
-        """Persist a deterministic versioned normalization anchored to one evidence locator."""
+        """Normalize only the actual segment value recovered from its verified extraction."""
         if not isinstance(value_path, str) or not value_path.strip():
             raise ValueError("value_path must be a non-empty string")
         value_path = value_path.strip()
         if len(value_path) > 512:
             raise ValueError("value_path must not exceed 512 characters")
 
-        evidence = self.repository.get_for_case(
+        evidence, segment, raw_value = self._load_evidence_segment(
             tenant_id=tenant_id,
             case_id=case_id,
             evidence_id=evidence_id,
@@ -472,6 +542,7 @@ class EvidenceService:
             "tenant_id": tenant_id,
             "case_id": case_id,
             "evidence_id": evidence_id,
+            "segment_id": segment["segment_id"],
             "value_path": value_path,
             "value_type": value_type,
             "normalizer_id": normalized["normalizer_id"],
@@ -486,7 +557,11 @@ class EvidenceService:
             "transformations": normalized["transformations"],
             "assumptions": [],
             "source_evidence_id": evidence_id,
+            "source_id": evidence.source_id,
+            "extraction_id": evidence.provenance_json["extraction"]["extraction_id"],
+            "evidence_provenance": evidence.provenance_json,
             "source_locator": evidence.locator_json,
+            "segment_kind": segment["kind"],
             "input_sha256": input_sha256,
             "output_sha256": output_sha256,
         }
