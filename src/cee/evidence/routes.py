@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from .repository import (
     EvidenceCaseNotFoundError,
     EvidenceAlreadyReviewedError,
+    EvidenceNormalizationConflictError,
     EvidenceConflictError,
     EvidenceNotFoundError,
 )
@@ -215,6 +216,8 @@ def build_evidence_router(
             return result
         except EvidenceNotFoundError as exc:
             raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except EvidenceNormalizationConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
