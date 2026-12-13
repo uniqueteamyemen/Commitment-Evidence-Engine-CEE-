@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 from typing import Any, Sequence
 from uuid import uuid4
 
 from ..evidence.service import EvidenceService
 from ..judge import RULESET_VERSION
-from ..platform import get_profile, require_executable_profile
+from ..platform import require_executable_profile
 from ..runtime.contracts import RunEvidenceRef, RunManifest
 from ..schema import (
-    CommitmentAuthenticity,
     EvidenceRecord,
     FrozenCommitment,
     ReviewState,
@@ -39,6 +37,10 @@ class ProfileRunInputError(ValueError):
 
 class ProfileRunIntegrityError(RuntimeError):
     """Persisted evidence or normalization provenance is inconsistent."""
+
+
+class ProfileRunConfigurationError(RuntimeError):
+    """Required deployment configuration for reproducible runs is missing or invalid."""
 
 
 def _domain_review_state(row: Any, *, as_of: datetime, source_cutoff: datetime | None = None) -> tuple[ReviewState, str | None]:
@@ -103,14 +105,15 @@ class CommitmentProfileRunService:
             raise ProfileRunInputError(str(exc)) from exc
 
         cutoff = parse_timestamp(as_of, "run.as_of")
+        import re
         if self.software_commit_sha is None:
-            raise ProfileRunInputError(
+            raise ProfileRunConfigurationError(
                 "CEE_SOFTWARE_COMMIT_SHA or GITHUB_SHA must be configured before executing persisted runs"
             )
-        if not isinstance(self.software_commit_sha, str) or not __import__("re").fullmatch(
+        if not isinstance(self.software_commit_sha, str) or re.fullmatch(
             r"[0-9a-f]{7,40}", self.software_commit_sha
-        ):
-            raise ProfileRunInputError("configured software commit SHA is invalid")
+        ) is None:
+            raise ProfileRunConfigurationError("configured software commit SHA is invalid")
 
         try:
             profile = require_executable_profile(self.PROFILE_ID)
@@ -134,11 +137,6 @@ class CommitmentProfileRunService:
             raise ProfileRunInputError("normalization_ids cannot contain duplicates")
 
         c0_source_id = commitment.source_evidence_id
-        if c0_source_id in {
-            getattr(item, "evidence_id", None) for item in ()
-        }:
-            raise ProfileRunInputError("invalid C0 source identity")
-
         try:
             context = self.repository.load_profile_inputs(
                 tenant_id=tenant_id,
@@ -279,16 +277,6 @@ class CommitmentProfileRunService:
                 review_state=review_state.value,
             ))
 
-        c0_evidence = domain_evidence[c0_source_id]
-        if (
-            c0_evidence.review_state != ReviewState.ADMITTED
-            or c0_row.recorded_at > commitment.recorded_at
-            or c0_evidence.artifact_sha256 != commitment.source_artifact_sha256
-        ):
-            # Keep the judge's existing insufficiency path; it receives the
-            # source record with its historically visible review state.
-            pass
-
         try:
             signals = build_commitment_signals(
                 commitment_version_id=commitment.version_id,
@@ -298,9 +286,6 @@ class CommitmentProfileRunService:
             )
         except (TypeError, ValueError) as exc:
             raise ProfileRunInputError(str(exc)) from exc
-
-        from .commitment import assess_commitment
-        from ..schema import commitment_digest
 
         run_id = f"run-{uuid4().hex}"
         assessment_id = f"assessment-{uuid4().hex}"
