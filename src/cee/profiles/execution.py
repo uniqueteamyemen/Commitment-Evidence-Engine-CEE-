@@ -262,6 +262,11 @@ class CommitmentProfileRunService:
             raise ProfileRunInputError("C0 source_artifact_sha256 does not match the verified source artifact")
         if canonical_bytes(commitment.source_locator) != canonical_bytes(c0_row.locator_json):
             raise ProfileRunInputError("C0 source_locator does not match the selected source evidence locator")
+        c0_source_value = inspected[c0_source_id]["segment"].get("value")
+        if not isinstance(c0_source_value, str) or c0_source_value != commitment.statement_text:
+            raise ProfileRunInputError(
+                "C0 statement_text must exactly match the text at its selected source evidence locator"
+            )
 
         domain_evidence: dict[str, EvidenceRecord] = {}
         evidence_available_at: dict[str, datetime] = {}

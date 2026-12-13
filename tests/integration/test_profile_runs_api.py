@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from cee.schema import (
     CommitmentAuthenticity,
     FrozenCommitment,
     QuantityThreshold,
+    canonical_bytes,
     seal_commitment,
 )
 from cee.storage import LocalFilesystemArtifactStorage
@@ -162,9 +164,12 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             "source_reference": "contract-page-1",
         })
         c0_extraction, c0_segments = self.extract(case_id, c0_input["input_id"])
+        c0_statement = "Deliver 500 boxes to the Aden site during December 2026."
         c0_segment = next(
             item for item in c0_segments
-            if item["kind"] == "json_object" and item["locator"]["json_path"] == "$"
+            if item["kind"] == "json_value"
+            and item["locator"]["json_path"] == '$["statement"]'
+            and item["value"] == c0_statement
         )
         c0_evidence = self.register_and_accept(
             case_id,
@@ -218,7 +223,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             version_id=f"commitment-version-{uuid4().hex}",
             speaker_id="authorized-speaker",
             obligor_id="delivery-operator",
-            statement_text="Deliver 500 boxes to the Aden site during December 2026.",
+            statement_text=c0_statement,
             source_evidence_id=c0_evidence["evidence_id"],
             source_artifact_sha256=c0_evidence["provenance"]["source"]["artifact_sha256"],
             source_locator=c0_evidence["locator"],
@@ -244,7 +249,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
             f"/cases/{case_id}/runs",
             json={
                 "as_of": run_as_of.isoformat(),
-                "commitment": c0.to_dict(),
+                "commitment": json.loads(canonical_bytes(c0.to_dict()).decode("utf-8")),
                 "normalization_ids": [normalization["normalization_id"]],
             },
         )
