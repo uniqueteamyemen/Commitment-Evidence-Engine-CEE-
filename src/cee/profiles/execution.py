@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Any, Sequence
 from uuid import uuid4
 
@@ -209,7 +211,46 @@ class CommitmentProfileRunService:
                     f"evidence {evidence_id} failed source/extraction verification"
                 ) from exc
 
+        # Bind every selected normalization back to the exact extracted segment.
+        # Recomputing hashes prevents a changed JSON value or locator from
+        # entering the profile simply because the row IDs still exist.
+        for normalization in normalization_rows.values():
+            detail = inspected.get(normalization.evidence_id)
+            if detail is None:
+                raise ProfileRunIntegrityError(
+                    f"normalization {normalization.normalization_id} has no inspected evidence"
+                )
+            segment = detail["segment"]
+            evidence_row = evidence_rows[normalization.evidence_id]
+            raw_bytes = canonical_bytes(normalization.raw_value_json)
+            normalized_bytes = canonical_bytes(normalization.normalized_value_json)
+            expected_input_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+            expected_output_sha256 = hashlib.sha256(normalized_bytes).hexdigest()
+            if (
+                canonical_bytes(normalization.raw_value_json)
+                != canonical_bytes(segment.get("value"))
+                or canonical_bytes(normalization.source_locator_json)
+                != canonical_bytes(evidence_row.locator_json)
+                or normalization.input_sha256 != expected_input_sha256
+                or normalization.output_sha256 != expected_output_sha256
+                or normalization.provenance_json.get("source_evidence_id")
+                != normalization.evidence_id
+                or normalization.provenance_json.get("source_id")
+                != evidence_row.source_id
+                or normalization.provenance_json.get("source_locator")
+                != evidence_row.locator_json
+            ):
+                raise ProfileRunIntegrityError(
+                    f"normalization {normalization.normalization_id} no longer matches its verified evidence segment"
+                )
+
         c0_row = evidence_rows[c0_source_id]
+        if parse_timestamp(c0_row.recorded_at, "c0_evidence.recorded_at") > parse_timestamp(
+            commitment.recorded_at, "commitment.recorded_at"
+        ):
+            raise ProfileRunInputError(
+                "C0 source evidence was registered after the frozen commitment was recorded"
+            )
         c0_source_artifact = source_artifacts[
             c0_row.provenance_json["source"]["artifact_id"]
         ]
@@ -338,7 +379,10 @@ class CommitmentProfileRunService:
             "signals": [item.to_dict() for item in signals],
             "as_of": format_timestamp(cutoff),
         }
-        profile_input_sha256 = sha256_hex(profile_input)
+        profile_input_bytes = canonical_bytes(profile_input)
+        profile_input_sha256 = hashlib.sha256(profile_input_bytes).hexdigest()
+        # Canonical round-trip strips MappingProxyType/tuples before SQLAlchemy JSON.
+        profile_input_snapshot = json.loads(profile_input_bytes.decode("utf-8"))
         manifest = RunManifest(
             run_id=run_id,
             case_id=case_id,
@@ -354,7 +398,7 @@ class CommitmentProfileRunService:
         )
         manifest_payload = {
             "manifest": manifest.to_dict(),
-            "profile_input": profile_input,
+            "profile_input": profile_input_snapshot,
         }
         output_payload = result.to_dict()
         output_sha256 = result.output_sha256
