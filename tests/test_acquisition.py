@@ -126,7 +126,7 @@ class AcquisitionUnitTests(unittest.TestCase):
         resolved_hosts = []
         connected_addresses = []
         requested_hops = []
-        policy_body = b"User-agent: *\\nDisallow: /private\\n"
+        policy_body = b"User-agent: *\nDisallow: /private\n"
 
         def resolver(host, port, type):
             resolved_hosts.append((host, port))
@@ -137,15 +137,15 @@ class AcquisitionUnitTests(unittest.TestCase):
             connected_addresses.append(address)
             if address[0] == "8.8.8.8":
                 response = (
-                    b"HTTP/1.1 302 Found\\r\\n"
-                    b"Location: http://policy.example.net/robots.txt\\r\\n"
-                    b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+                    b"HTTP/1.1 302 Found\r\n"
+                    b"Location: http://policy.example.net/robots.txt\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
                 )
             else:
                 response = (
-                    b"HTTP/1.1 200 OK\\r\\n"
-                    + f"Content-Length: {len(policy_body)}\\r\\n".encode("ascii")
-                    + b"Content-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n"
+                    b"HTTP/1.1 200 OK\r\n"
+                    + f"Content-Length: {len(policy_body)}\r\n".encode("ascii")
+                    + b"Content-Type: text/plain\r\nConnection: close\r\n\r\n"
                     + policy_body
                 )
             return FakeSocket(response)
@@ -182,9 +182,9 @@ class AcquisitionUnitTests(unittest.TestCase):
         def connector(address, timeout):
             connector_calls.append(address)
             return FakeSocket(
-                b"HTTP/1.1 302 Found\\r\\n"
-                b"Location: http://policy.example.net/robots.txt\\r\\n"
-                b"Content-Length: 0\\r\\nConnection: close\\r\\n\\r\\n"
+                b"HTTP/1.1 302 Found\r\n"
+                b"Location: http://policy.example.net/robots.txt\r\n"
+                b"Content-Length: 0\r\nConnection: close\r\n\r\n"
             )
 
         fetcher = SafeHTTPFetcher(resolver=resolver, connector=connector)
