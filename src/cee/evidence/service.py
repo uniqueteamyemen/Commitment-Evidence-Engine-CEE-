@@ -344,6 +344,108 @@ class EvidenceService:
         )
         return self._row_dict(row, idempotent_replay=replay)
 
+    @staticmethod
+    def _review_event_dict(row: Any) -> dict[str, Any]:
+        return {
+            "review_event_id": row.review_event_id,
+            "case_id": row.case_id,
+            "target_type": row.target_type,
+            "target_id": row.target_id,
+            "action": row.action,
+            "actor_id": row.actor_id,
+            "reason": row.reason,
+            "decision": row.decision_json,
+            "created_at": row.created_at,
+        }
+
+    def decide_evidence(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        action: str,
+        actor_id: str,
+        reason: str,
+        decision_payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Apply one explicit decision to pending evidence and append its audit event."""
+        resulting_states = {
+            "accept": "accepted",
+            "reject": "rejected",
+        }
+        if action not in resulting_states:
+            raise ValueError("action must be accept or reject")
+        if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+            raise ValueError("reviewer identity must contain 1-128 characters")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason must be a non-empty string")
+        if len(reason) > 2000:
+            raise ValueError("review reason must not exceed 2000 characters")
+        payload = {} if decision_payload is None else decision_payload
+        if not isinstance(payload, dict):
+            raise ValueError("decision_payload must be a JSON object")
+        try:
+            normalized_payload = json.loads(
+                json.dumps(
+                    payload,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("decision_payload must contain JSON-compatible values") from exc
+
+        resulting_state = resulting_states[action]
+        decision_json = {
+            "contract": "cee-review-decision-v1",
+            "previous_state": "pending",
+            "resulting_state": resulting_state,
+            "payload": normalized_payload,
+        }
+        row, event, idempotent_replay = self.repository.decide_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            action=action,
+            resulting_state=resulting_state,
+            actor_id=actor_id,
+            reason=reason.strip(),
+            decision_json=decision_json,
+        )
+        return {
+            "evidence": self._row_dict(row),
+            "review_event": self._review_event_dict(event),
+            "idempotent_replay": idempotent_replay,
+        }
+
+    def list_review_events(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        rows, total = self.repository.list_review_events_for_evidence(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "case_id": case_id,
+            "evidence_id": evidence_id,
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "results": [self._review_event_dict(row) for row in rows],
+        }
+
     def list_evidence(
         self,
         *,
