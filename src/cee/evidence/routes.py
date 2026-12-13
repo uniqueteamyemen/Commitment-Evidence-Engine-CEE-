@@ -137,10 +137,11 @@ def build_evidence_router(
         case_id: str,
         evidence_id: str,
         request: EvidenceReviewRequest,
+        response: Response,
         context: Any = Depends(context_dependency),
     ) -> dict[str, Any]:
         try:
-            return service.decide_evidence(
+            result = service.decide_evidence(
                 tenant_id=context.tenant_id,
                 case_id=case_id,
                 evidence_id=evidence_id,
@@ -149,6 +150,9 @@ def build_evidence_router(
                 reason=request.reason,
                 decision_payload=request.decision_payload,
             )
+            if result["idempotent_replay"]:
+                response.status_code = 200
+            return result
         except EvidenceNotFoundError as exc:
             raise HTTPException(status_code=404, detail="evidence not found") from exc
         except EvidenceAlreadyReviewedError as exc:
