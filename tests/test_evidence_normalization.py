@@ -87,6 +87,11 @@ class EvidenceNormalizationTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 normalize_typed_value("quantity", raw)
 
+    def test_non_string_type_is_rejected_as_a_validation_error(self):
+        for value_type in (None, [], {}):
+            with self.subTest(value_type=value_type), self.assertRaises(ValueError):
+                normalize_typed_value(value_type, "value")
+
     def test_unknown_type_and_unknown_fields_are_rejected(self):
         with self.assertRaises(ValueError):
             normalize_typed_value("free_text_guess", "some text")

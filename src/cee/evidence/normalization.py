@@ -89,7 +89,7 @@ def _object(value: Any, field: str, *, required: set[str], optional: set[str] = 
 
 def normalize_typed_value(value_type: str, raw_value: Any) -> dict[str, Any]:
     """Return a versioned deterministic form while retaining the exact raw JSON value."""
-    if value_type not in _NORMALIZER_IDS:
+    if not isinstance(value_type, str) or value_type not in _NORMALIZER_IDS:
         raise ValueError(f"value_type must be one of: {', '.join(sorted(_NORMALIZER_IDS))}")
 
     raw = _json_copy(raw_value)
