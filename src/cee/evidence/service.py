@@ -422,6 +422,13 @@ class EvidenceService:
         }
 
     @staticmethod
+    def _canonical_values_equal(left: Any, right: Any) -> bool:
+        try:
+            return canonical_bytes(left) == canonical_bytes(right)
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
     def _normalization_row_dict(row: Any) -> dict[str, Any]:
         return {
             "normalization_id": row.normalization_id,
@@ -485,6 +492,7 @@ class EvidenceService:
             evidence.source_id != context["source_id"]
             or evidence.artifact_id != context["extraction_artifact"].artifact_id
             or source_details.get("source_id") != context["source_id"]
+            or source_details.get("source_kind") != context["source_observation"].source_kind
             or source_details.get("artifact_id") != context["source_artifact"].artifact_id
             or source_details.get("artifact_sha256") != context["source_artifact"].artifact_sha256
             or extraction_details.get("extraction_id") != context["extraction_id"]
@@ -496,7 +504,7 @@ class EvidenceService:
             or extraction_details.get("extractor_id") != expected_extractor.get("id")
             or extraction_details.get("extractor_code_version") != expected_extractor.get("code_version")
             or extraction_details.get("extractor_version") != expected_extractor.get("version")
-            or canonical_bytes(extraction_details.get("runtime_dependencies")) != canonical_bytes(expected_runtime)
+            or not self._canonical_values_equal(extraction_details.get("runtime_dependencies"), expected_runtime)
         ):
             raise EvidenceIntegrityError("Evidence provenance no longer matches the verified extraction lineage.")
 
@@ -511,9 +519,9 @@ class EvidenceService:
         if (
             not isinstance(locator, dict)
             or segment.get("locator_type") != locator.get("locator_type")
-            or canonical_bytes(segment.get("locator")) != canonical_bytes(locator.get("locator"))
+            or not self._canonical_values_equal(segment.get("locator"), locator.get("locator"))
             or segment.get("kind") != segment_details.get("kind")
-            or canonical_bytes(segment.get("metadata", {})) != canonical_bytes(segment_details.get("metadata", {}))
+            or not self._canonical_values_equal(segment.get("metadata", {}), segment_details.get("metadata", {}))
         ):
             raise EvidenceIntegrityError("Evidence locator or segment kind differs from the immutable extraction package.")
 
