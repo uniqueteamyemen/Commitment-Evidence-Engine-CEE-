@@ -398,30 +398,41 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(history.json()["total"], 1)
         self.assertEqual(history.json()["results"][0]["decision"]["payload"], assessment)
 
-    def test_versioned_normalization_preserves_raw_value_and_source_anchor(self):
+    def test_versioned_normalization_uses_verified_extracted_value_and_source_anchor(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
         endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
-        raw_value = {"amount": "420.00", "unit_code": "boxes"}
         request = {
-            "value_path": "delivery.actual_quantity",
-            "value_type": "quantity",
-            "raw_value": raw_value,
+            "value_path": "document.first_line",
+            "value_type": "identifier",
         }
+
+        # An API caller cannot replace the value contained in the evidence.
+        forged = self.client.post(endpoint, json={
+            **request,
+            "raw_value": "A caller-supplied value not present in the source.",
+        })
+        self.assertEqual(forged.status_code, 422)
 
         first = self.client.post(endpoint, json=request)
         self.assertEqual(first.status_code, 201, first.text)
         record = first.json()["normalization"]
         self.assertFalse(first.json()["idempotent_replay"])
-        self.assertEqual(record["raw_value"], raw_value)
+        self.assertEqual(record["raw_value"], "First line of evidence.")
         self.assertEqual(
             record["normalized_value"],
-            {"amount": "420", "unit_code": "boxes"},
+            {"value": "First line of evidence.", "case_sensitive": True},
         )
-        self.assertEqual(record["normalizer_id"], "cee.quantity")
+        self.assertEqual(record["normalizer_id"], "cee.identifier")
         self.assertEqual(record["normalizer_version"], "1.0.0")
         self.assertEqual(record["source_locator"], evidence["locator"])
         self.assertEqual(record["provenance"]["source_locator"], evidence["locator"])
+        self.assertEqual(record["provenance"]["source_evidence_id"], evidence["evidence_id"])
+        self.assertEqual(record["provenance"]["source_id"], evidence["source_id"])
+        self.assertEqual(
+            record["provenance"]["evidence_provenance"],
+            evidence["provenance"],
+        )
         self.assertEqual(record["provenance"]["assumptions"], [])
         self.assertEqual(len(record["input_sha256"]), 64)
         self.assertEqual(len(record["output_sha256"]), 64)
@@ -434,25 +445,14 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
             record["normalization_id"],
         )
 
-        # A changed raw value creates a second versioned record; it never
-        # overwrites the original normalization.
-        changed = self.client.post(endpoint, json={
-            **request,
-            "raw_value": {"amount": "430.00", "unit_code": "boxes"},
-        })
-        self.assertEqual(changed.status_code, 201, changed.text)
-        changed_record = changed.json()["normalization"]
-        self.assertNotEqual(changed_record["normalization_id"], record["normalization_id"])
-        self.assertEqual(changed_record["normalized_value"]["amount"], "430")
-
         listing = self.client.get(
-            endpoint + "?value_path=delivery.actual_quantity&value_type=quantity"
+            endpoint + "?value_path=document.first_line&value_type=identifier"
         )
         self.assertEqual(listing.status_code, 200, listing.text)
-        self.assertEqual(listing.json()["total"], 2)
+        self.assertEqual(listing.json()["total"], 1)
         self.assertEqual(
-            {item["normalization_id"] for item in listing.json()["results"]},
-            {record["normalization_id"], changed_record["normalization_id"]},
+            listing.json()["results"][0]["normalization_id"],
+            record["normalization_id"],
         )
 
         with self.session_factory() as session:
@@ -463,9 +463,8 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
                     EvidenceNormalizationRow.evidence_id == evidence["evidence_id"],
                 )
             ).scalars().all())
-        self.assertEqual(len(rows), 2)
-        preserved = next(item for item in rows if item.normalization_id == record["normalization_id"])
-        self.assertEqual(preserved.raw_value_json, raw_value)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].raw_value_json, "First line of evidence.")
         current_evidence = self.client.get(
             f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
         )
@@ -477,25 +476,16 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
 
         invalid_date = self.client.post(endpoint, json={
-            "value_path": "event.date",
+            "value_path": "document.first_line",
             "value_type": "date",
-            "raw_value": "13/12/2026",
         })
         self.assertEqual(invalid_date.status_code, 422)
 
-        naive_datetime = self.client.post(endpoint, json={
-            "value_path": "event.occurred_at",
-            "value_type": "datetime",
-            "raw_value": "2026-12-13T09:00:00",
-        })
-        self.assertEqual(naive_datetime.status_code, 422)
-
-        binary_float = self.client.post(endpoint, json={
+        structured_type_mismatch = self.client.post(endpoint, json={
             "value_path": "delivery.actual_quantity",
             "value_type": "quantity",
-            "raw_value": {"amount": 420.5, "unit_code": "boxes"},
         })
-        self.assertEqual(binary_float.status_code, 422)
+        self.assertEqual(structured_type_mismatch.status_code, 422)
 
         other_root = tempfile.TemporaryDirectory(prefix="cee-other-normalization-")
         other = TestClient(create_app(
@@ -508,9 +498,8 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         try:
             self.assertEqual(other.get(endpoint).status_code, 404)
             denied = other.post(endpoint, json={
-                "value_path": "delivery.actual_quantity",
-                "value_type": "quantity",
-                "raw_value": {"amount": "420", "unit_code": "boxes"},
+                "value_path": "document.first_line",
+                "value_type": "identifier",
             })
             self.assertEqual(denied.status_code, 404)
         finally:
