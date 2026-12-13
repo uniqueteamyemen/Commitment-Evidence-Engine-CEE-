@@ -253,8 +253,12 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(created["manifest"]["profile_id"], "commitment.quantity_threshold")
         self.assertEqual(created["manifest"]["profile_version"], "0.1")
         self.assertEqual(len(created["manifest"]["evidence_refs"]), 2)
+        normalized_ref = next(
+            item for item in created["manifest"]["evidence_refs"]
+            if item["evidence_id"] == event_evidence["evidence_id"]
+        )
         self.assertEqual(
-            created["manifest"]["evidence_refs"][1]["normalization_ids"],
+            normalized_ref["normalization_ids"],
             [normalization["normalization_id"]],
         )
 
@@ -262,13 +266,8 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(result["execution_quantity"], 420)
         self.assertEqual(result["execution_state"], "partial")
         self.assertEqual(result["primary_status"], "PARTIALLY_FULFILLED")
-        self.assertIn(
-            next(
-                signal_id for signal_id in result["signal_ids_used"]
-                if signal_id.startswith("sig-")
-            ),
-            result["signal_ids_used"],
-        )
+        self.assertEqual(len(result["signal_ids_used"]), 1)
+        self.assertTrue(result["signal_ids_used"][0].startswith("sig-"))
 
         listed = self.client.get(f"/cases/{case_id}/runs")
         self.assertEqual(listed.status_code, 200, listed.text)
@@ -313,26 +312,22 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         case_id = response.json()["case_id"]
 
-        foreign = TestClient(self.app)
+        from cee.api import RequestContext
+        foreign_app = create_app(
+            session_factory=self.session_factory,
+            storage=self.storage,
+            context_provider=lambda: RequestContext(
+                tenant_id=f"tenant-{uuid4().hex}",
+                actor_id="foreign-runner",
+            ),
+            software_commit_sha="0123456789abcdef0123456789abcdef01234567",
+        )
+        foreign_client = TestClient(foreign_app)
         try:
-            from cee.api import RequestContext
-            foreign_app = create_app(
-                session_factory=self.session_factory,
-                storage=self.storage,
-                context_provider=lambda: RequestContext(
-                    tenant_id=f"tenant-{uuid4().hex}",
-                    actor_id="foreign-runner",
-                ),
-                software_commit_sha="0123456789abcdef0123456789abcdef01234567",
-            )
-            foreign_client = TestClient(foreign_app)
-            try:
-                response = foreign_client.get(f"/cases/{case_id}/runs")
-                self.assertEqual(response.status_code, 404)
-            finally:
-                foreign_client.close()
+            response = foreign_client.get(f"/cases/{case_id}/runs")
+            self.assertEqual(response.status_code, 404)
         finally:
-            foreign.close()
+            foreign_client.close()
 
 
 if __name__ == "__main__":
