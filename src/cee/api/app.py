@@ -30,6 +30,9 @@ from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
 from ..evidence.repository import EvidenceRepository
 from ..evidence.routes import build_evidence_router
 from ..evidence.service import EvidenceService
+from ..matching.repository import MatchingRepository
+from ..matching.routes import build_matching_router
+from ..matching.service import MatchingService
 from ..extraction.routes import build_extraction_router
 from ..extraction.service import build_extraction_service
 from ..jobs.repository import JobCaseNotFoundError, JobNotFoundError, PipelineJobRepository
@@ -293,6 +296,13 @@ def create_app(
 
     extraction_router = build_extraction_router(extraction_service, current_context)
     evidence_router = build_evidence_router(evidence_service, current_context)
+    matching_repository = MatchingRepository(session_factory)
+    matching_service = MatchingService(
+        repository=matching_repository,
+        evidence_service=evidence_service,
+        software_commit_sha=os.environ.get("CEE_SOFTWARE_COMMIT_SHA"),
+    )
+    matching_router = build_matching_router(matching_service, current_context)
 
     reconcile_stop = Event()
     reconcile_thread: Thread | None = None
@@ -344,8 +354,11 @@ def create_app(
     app.state.extraction_service = extraction_service
     app.state.evidence_repository = evidence_repository
     app.state.evidence_service = evidence_service
+    app.state.matching_repository = matching_repository
+    app.state.matching_service = matching_service
     app.include_router(extraction_router)
     app.include_router(evidence_router)
+    app.include_router(matching_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

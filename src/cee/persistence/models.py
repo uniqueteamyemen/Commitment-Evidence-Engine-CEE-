@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -385,4 +386,113 @@ class AssessmentResultRow(Base):
     profile_result_code: Mapped[str] = mapped_column(String(80), nullable=False)
     output_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     output_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class MatchingContractVersionRow(Base):
+    __tablename__ = "matching_contract_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "contract_id", "version_number",
+            name="uq_matching_contract_version_number",
+        ),
+        UniqueConstraint(
+            "tenant_id", "case_id", "contract_id", "contract_version_id",
+            name="uq_matching_contract_version_identity",
+        ),
+        CheckConstraint(
+            "version_number >= 1",
+            name="ck_matching_contract_version_positive",
+        ),
+        CheckConstraint(
+            "lifecycle_state IN ('draft', 'approved')",
+            name="ck_matching_contract_lifecycle",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id"],
+            ["cases.tenant_id", "cases.case_id"],
+            name="fk_matching_contract_tenant_case",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id", "contract_id", "parent_contract_version_id"],
+            [
+                "matching_contract_versions.tenant_id",
+                "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
+                "matching_contract_versions.contract_version_id",
+            ],
+            name="fk_matching_contract_parent",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_matching_contract_history",
+            "tenant_id", "case_id", "contract_id", "version_number",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    contract_version_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_contract_version_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    template_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    lifecycle_state: Mapped[str] = mapped_column(String(24), nullable=False)
+    spec_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    contract_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class MatchingRunRow(Base):
+    __tablename__ = "matching_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "run_id",
+            name="uq_matching_run_scope",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id"],
+            ["cases.tenant_id", "cases.case_id"],
+            name="fk_matching_run_tenant_case",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id", "contract_id", "contract_version_id"],
+            [
+                "matching_contract_versions.tenant_id",
+                "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
+                "matching_contract_versions.contract_version_id",
+            ],
+            name="fk_matching_run_contract_version",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_matching_runs_contract_created",
+            "tenant_id", "case_id", "contract_id", "created_at",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_version_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    left_input_ids_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    right_input_ids_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    as_of: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    software_commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

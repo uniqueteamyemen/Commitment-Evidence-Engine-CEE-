@@ -453,6 +453,7 @@ class EvidenceService:
         tenant_id: str,
         case_id: str,
         evidence_id: str,
+        context_cache: dict[tuple[str, str, str, str], dict[str, Any]] | None = None,
     ) -> tuple[EvidenceRecordRow, dict[str, Any], Any]:
         """Reload the verified extraction and return the exact value linked by E."""
         evidence = self.repository.get_for_case(
@@ -480,12 +481,17 @@ class EvidenceService:
         if source_observation is None:
             raise EvidenceIntegrityError("Evidence source observation is missing or no longer acquired.")
 
-        context = self._load_extraction(
-            tenant_id=tenant_id,
-            case_id=case_id,
-            input_id=source_observation.input_id,
-            extraction_id=extraction_id,
-        )
+        cache_key = (tenant_id, case_id, source_observation.input_id, extraction_id)
+        context = context_cache.get(cache_key) if context_cache is not None else None
+        if context is None:
+            context = self._load_extraction(
+                tenant_id=tenant_id,
+                case_id=case_id,
+                input_id=source_observation.input_id,
+                extraction_id=extraction_id,
+            )
+            if context_cache is not None:
+                context_cache[cache_key] = context
         expected_extractor = context["document"]["extractor"]
         expected_runtime = expected_extractor.get("runtime_dependencies", [])
         if (
@@ -508,10 +514,15 @@ class EvidenceService:
         ):
             raise EvidenceIntegrityError("Evidence provenance no longer matches the verified extraction lineage.")
 
-        matches = [
-            item for item in context["segments"]
-            if isinstance(item, dict) and item.get("segment_id") == segment_id
-        ]
+        segments_by_id = context.get("_segments_by_id")
+        if segments_by_id is None:
+            index: dict[str, list[dict[str, Any]]] = {}
+            for item in context["segments"]:
+                if isinstance(item, dict) and isinstance(item.get("segment_id"), str):
+                    index.setdefault(item["segment_id"], []).append(item)
+            segments_by_id = index
+            context["_segments_by_id"] = segments_by_id
+        matches = segments_by_id.get(segment_id, [])
         if len(matches) != 1:
             raise EvidenceIntegrityError("Evidence segment is absent or duplicated in its extraction package.")
         segment = matches[0]
@@ -530,6 +541,30 @@ class EvidenceService:
         except (TypeError, ValueError) as exc:
             raise EvidenceIntegrityError("Extracted segment value is not canonical JSON.") from exc
         return evidence, segment, raw_value
+
+    def load_verified_segment(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        context_cache: dict[tuple[str, str, str, str], dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Return a source-verified extracted segment for deterministic domain execution."""
+        evidence, segment, raw_value = self._load_evidence_segment(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            context_cache=context_cache,
+        )
+        provenance = evidence.provenance_json
+        return {
+            "evidence": self._row_dict(evidence),
+            "segment": segment,
+            "raw_value": raw_value,
+            "source": provenance["source"],
+            "extraction": provenance["extraction"],
+        }
 
     def inspect_evidence(
         self,

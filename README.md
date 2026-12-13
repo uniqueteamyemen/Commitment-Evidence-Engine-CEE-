@@ -107,6 +107,10 @@ Extraction does not normalize values, admit/review evidence, approve relationshi
 
 All executable profiles emit a common hash-sealed assessment envelope; reference-only profiles remain non-executable. Profile-specific result vocabularies are not collapsed into one generic verdict. See [Platform Architecture](docs/PLATFORM_ARCHITECTURE_v0.1.md) and [Research Profile](docs/RESEARCH_PROFILE_v0.1.md).
 
+## Deterministic matching contracts
+
+The shared backend also contains a versioned exact-record matching contract engine. Contracts support a draft/edit/approve/freeze lifecycle, immutable revisions, explicit source-field bindings, exact keys, one-to-one ambiguity handling, tenant-scoped runs, and replayable result hashes. The initial academic-thesis and legally certified accountant templates are illustrative data mappings, not official university or professional-register standards. The engine compares supplied records; it does not certify awards, licences, identities, or professional fitness. See [Deterministic Matching Contract Engine v1](docs/MATCHING_CONTRACT_ENGINE_V1.md).
+
 ## Non-negotiable invariants
 
 1. judge() has no model, network, system-clock, filesystem, or mutation access.
@@ -132,6 +136,7 @@ All executable profiles emit a common hash-sealed assessment envelope; reference
 - [Current Platform Execution Report and Checklist](docs/CEE_PLATFORM_EXECUTION_REPORT_v2.md)
 - [Platform Architecture](docs/PLATFORM_ARCHITECTURE_v0.1.md)
 - [Research Profile](docs/RESEARCH_PROFILE_v0.1.md)
+- [Deterministic Matching Contract Engine v1](docs/MATCHING_CONTRACT_ENGINE_V1.md)
 
 The Decision Log and Judgment Truth Table are the canonical v0.1 contract files. CI verifies the packaged source snapshot and the visible Python implementation; any contract change must update its normative source intentionally, with a matching ruleset/test review.
 
