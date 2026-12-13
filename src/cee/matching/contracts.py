@@ -7,7 +7,6 @@ import json
 import re
 from typing import Any
 
-from ..evidence.normalization import normalize_source_selector
 from ..schema import canonical_bytes
 
 

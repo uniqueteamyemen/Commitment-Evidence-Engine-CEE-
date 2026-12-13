@@ -289,11 +289,14 @@ class MatchingService:
     def _input_ids(values: Any, name: str) -> list[str]:
         if not isinstance(values, list) or not 1 <= len(values) <= 100:
             raise MatchingInputError(f"{name} must contain 1-100 input IDs")
-        if any(not isinstance(item, str) or not item.strip() or len(item) > 64 for item in values):
+        if any(not isinstance(item, str) or not item.strip() for item in values):
             raise MatchingInputError(f"{name} must contain non-empty input IDs")
-        if len(values) != len(set(values)):
-            raise MatchingInputError(f"{name} cannot contain duplicate input IDs")
-        return sorted(item.strip() for item in values)
+        normalized = [item.strip() for item in values]
+        if any(len(item) > 64 for item in normalized):
+            raise MatchingInputError(f"{name} contains an input ID longer than 64 characters")
+        if len(normalized) != len(set(normalized)):
+            raise MatchingInputError(f"{name} cannot contain duplicate input IDs after whitespace normalization")
+        return sorted(normalized)
 
     @staticmethod
     def _locator_matches(
@@ -699,10 +702,19 @@ class MatchingService:
         self, *, tenant_id: str, case_id: str, run_id: str
     ) -> dict[str, Any]:
         row = self.repository.get_run(tenant_id=tenant_id, case_id=case_id, run_id=run_id)
-        if self._digest({
-            key: value for key, value in row.result_json.items() if key != "result_sha256"
-        }) != row.result_sha256:
-            raise EvidenceIntegrityError("stored matching run result failed SHA-256 verification")
+        result_payload = row.result_json
+        if (
+            result_payload.get("run_id") != row.run_id
+            or result_payload.get("input_sha256") != row.input_sha256
+            or result_payload.get("result_sha256") != row.result_sha256
+            or result_payload.get("contract", {}).get("contract_id") != row.contract_id
+            or result_payload.get("contract", {}).get("contract_version_id") != row.contract_version_id
+            or result_payload.get("contract", {}).get("contract_sha256") != row.contract_sha256
+            or self._digest({
+                key: value for key, value in result_payload.items() if key != "result_sha256"
+            }) != row.result_sha256
+        ):
+            raise EvidenceIntegrityError("stored matching run metadata or result failed SHA-256 verification")
         return {
             "run_id": row.run_id,
             "case_id": row.case_id,
