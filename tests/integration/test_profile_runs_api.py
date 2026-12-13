@@ -269,7 +269,7 @@ class CommitmentProfileRunIntegrationTests(unittest.TestCase):
 
         result = created["result"]["result_payload"]
         self.assertEqual(result["execution_quantity"], 420)
-        self.assertEqual(result["execution_state"], "partial")
+        self.assertEqual(result["dimensions"]["execution_state"], "partial")
         self.assertEqual(result["primary_status"], "PARTIALLY_FULFILLED")
         self.assertEqual(len(result["signal_ids_used"]), 1)
         self.assertTrue(result["signal_ids_used"][0].startswith("sig-"))
