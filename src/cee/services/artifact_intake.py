@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
 from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
-from ..persistence.models import ArtifactRow, CaseInputRow, CaseRow
+from ..persistence.models import ArtifactRow, CaseInputRow, CaseRow, SourceObservationRow
 from ..runtime.contracts import InputKind, InputState
 
 
@@ -159,6 +159,41 @@ class ArtifactIntakeService:
             failure_detail=failure_detail,
         )
 
+    @staticmethod
+    def _new_upload_observation(
+        *, input_row: CaseInputRow, artifact_row: ArtifactRow,
+        duplicate_of_existing: bool,
+    ) -> SourceObservationRow:
+        """Create the Phase C source identity in the same DB transaction as its link."""
+        now = datetime.now(timezone.utc)
+        return SourceObservationRow(
+            source_id=f"source-{uuid4().hex}",
+            tenant_id=input_row.tenant_id,
+            case_id=input_row.case_id,
+            input_id=input_row.input_id,
+            source_kind="file_upload",
+            requested_uri=None,
+            final_uri=None,
+            outcome="acquired",
+            checked_at=now,
+            http_status=None,
+            record_count=None,
+            byte_count=artifact_row.byte_length,
+            extracted_char_count=None,
+            failure_code=None,
+            observation_json={
+                "artifact_id": artifact_row.artifact_id,
+                "sha256": artifact_row.artifact_sha256,
+                "byte_length": artifact_row.byte_length,
+                "media_type": artifact_row.media_type,
+                "original_name": input_row.original_name,
+                "input_kind": input_row.kind,
+                "capture_method": "api_upload",
+                "duplicate_of_existing": duplicate_of_existing,
+            },
+            created_at=now,
+        )
+
     def _resolve_integrity_conflict(
         self,
         *,
@@ -218,6 +253,11 @@ class ArtifactIntakeService:
                 input_row=input_row,
                 artifact_id=winner.artifact_id,
                 relation_kind="duplicate_of_existing",
+                source_observation=self._new_upload_observation(
+                    input_row=input_row,
+                    artifact_row=winner,
+                    duplicate_of_existing=True,
+                ),
             )
         except IntegrityError:
             if idempotency_key:
@@ -330,6 +370,11 @@ class ArtifactIntakeService:
                         input_row=input_row,
                         artifact_id=existing.artifact_id,
                         relation_kind="duplicate_of_existing",
+                        source_observation=self._new_upload_observation(
+                            input_row=input_row,
+                            artifact_row=existing,
+                            duplicate_of_existing=True,
+                        ),
                     )
                 except IntegrityError:
                     return self._resolve_integrity_conflict(

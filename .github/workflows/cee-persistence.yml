@@ -9,6 +9,7 @@ on:
       - "migrations/**"
       - "pyproject.toml"
       - "src/cee/acquisition/**"
+      - "src/cee/extraction/**"
       - "src/cee/api/**"
       - "src/cee/artifacts/**"
       - "src/cee/jobs/**"
@@ -63,7 +64,7 @@ jobs:
           cache: pip
 
       - name: Install backend dependencies
-        run: python -m pip install -e ".[backend]"
+        run: python -m pip install -e ".[backend,extraction,ocr]"
 
       - name: Apply database migrations
         run: alembic upgrade head
