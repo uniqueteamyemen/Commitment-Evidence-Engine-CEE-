@@ -7,6 +7,7 @@ from typing import Any, Sequence
 
 from sqlalchemy import select
 
+from ..schema import sha256_hex
 from ..persistence.models import (
     AssessmentResultRow,
     ArtifactRow,
