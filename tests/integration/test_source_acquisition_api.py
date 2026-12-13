@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -232,6 +232,16 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertEqual(first_result["job_state"], "queued")
         self.assertEqual(first_result["job"]["stage"], "acquisition")
         self.assertFalse(first_result["idempotent_replay"])
+
+        # A newer acquisition job for another input in the same case must not
+        # be mistaken for this input's idempotent-registration job.
+        self.app.state.job_repository.create_job(
+            tenant_id=self.tenant_id,
+            case_id=case_id,
+            stage=JobStage.ACQUISITION,
+            payload={"input_id": "unrelated-input"},
+            now=datetime.now(timezone.utc) + timedelta(days=1),
+        )
 
         replay = self.client.post(f"/cases/{case_id}/sources", json=payload)
         self.assertEqual(replay.status_code, 202, replay.text)
@@ -480,6 +490,108 @@ class SourceAcquisitionApiIntegrationTests(unittest.TestCase):
         self.assertEqual(len(page_artifacts), 2)
         self.assertTrue(all(item.parent_artifact_id == child_sitemap_id for item in page_artifacts))
         self.assertEqual(len(input_links), 4)
+
+    def test_robots_redirect_policy_is_applied_to_initial_authority(self):
+        case_id = self.create_case()
+        root = "https://example.test/"
+        robots_uri = "https://example.test/robots.txt"
+        redirected_robots_uri = "https://policy.example.net/robots/example.txt"
+        sitemap_uri = "https://example.test/sitemap.xml"
+        public_page = "https://example.test/public.html"
+        private_page = "https://example.test/private/record.html"
+        robots_body = (
+            b"User-agent: *\n"
+            b"Disallow: /private\n"
+            b"Sitemap: https://example.test/sitemap.xml\n"
+        )
+        sitemap_body = (
+            b'<?xml version="1.0"?>'
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/public.html</loc></url>"
+            b"<url><loc>https://example.test/private/record.html</loc></url>"
+            b"</urlset>"
+        )
+        registered = self.client.post(
+            f"/cases/{case_id}/sources",
+            json={
+                "source_type": "sitemap",
+                "source_uri": root,
+                "options": {
+                    "allowed_domains": ["example.test", "policy.example.net"],
+                    "max_pages": 10,
+                    "respect_robots": True,
+                },
+            },
+        )
+        self.assertEqual(registered.status_code, 202, registered.text)
+        registration = registered.json()
+
+        redirected_robots = FetchedResource(
+            requested_url=robots_uri,
+            final_url=redirected_robots_uri,
+            status_code=200,
+            headers={"content-type": "text/plain"},
+            body=robots_body,
+            redirects=(robots_uri,),
+        )
+
+        class RedirectingRobotsFetcher(FakeFetcher):
+            def fetch(self, uri, *, max_bytes=None, allowed_domains=None, request_hook=None):
+                if uri == robots_uri:
+                    # Model both outbound requests performed by SafeHTTPFetcher:
+                    # the original robots URL and the allowlisted redirect target.
+                    for hop in (robots_uri, redirected_robots_uri):
+                        if request_hook is not None:
+                            request_hook(hop)
+                        self.calls.append(
+                            (hop, max_bytes, tuple(allowed_domains or ()))
+                        )
+                    return redirected_robots
+                return super().fetch(
+                    uri,
+                    max_bytes=max_bytes,
+                    allowed_domains=allowed_domains,
+                    request_hook=request_hook,
+                )
+
+        fetcher = RedirectingRobotsFetcher({
+            sitemap_uri: self.resource(
+                sitemap_uri, sitemap_body, content_type="application/xml"
+            ),
+            public_page: self.resource(public_page, b"<html>Public</html>"),
+        })
+        self.app.state.source_acquisition_service.fetcher = fetcher
+        self.process_registered_input(case_id, registration)
+
+        self.assertEqual(
+            [call[0] for call in fetcher.calls],
+            [robots_uri, redirected_robots_uri, sitemap_uri, public_page],
+        )
+        observations = self.client.get(
+            f"/cases/{case_id}/inputs/{registration['input_id']}/observations"
+        ).json()
+        robots_observation = next(
+            item for item in observations if item["source_kind"] == "robots"
+        )
+        self.assertEqual(robots_observation["requested_uri"], robots_uri)
+        self.assertEqual(robots_observation["final_uri"], redirected_robots_uri)
+        self.assertEqual(robots_observation["details"]["redirects"], [robots_uri])
+
+        blocked_page = next(
+            item for item in observations
+            if item["source_kind"] == "discovered_page"
+            and item["requested_uri"] == private_page
+        )
+        self.assertEqual(blocked_page["outcome"], "blocked")
+        self.assertEqual(blocked_page["failure_code"], "ROBOTS_DISALLOWED")
+        self.assertFalse(any(call[0] == private_page for call in fetcher.calls))
+
+        captured_page = next(
+            item for item in observations
+            if item["source_kind"] == "discovered_page"
+            and item["requested_uri"] == public_page
+        )
+        self.assertEqual(captured_page["outcome"], "acquired")
 
     def test_sitemap_enforces_and_persists_per_host_request_limit(self):
         case_id = self.create_case()

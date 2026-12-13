@@ -70,17 +70,16 @@ class SourceRepository:
 
     @staticmethod
     def _matching_job(session, *, tenant_id: str, case_id: str, input_id: str):
-        rows = session.execute(
+        return session.execute(
             select(PipelineJobRow).where(
                 PipelineJobRow.tenant_id == tenant_id,
                 PipelineJobRow.case_id == case_id,
                 PipelineJobRow.stage == JobStage.ACQUISITION.value,
-            ).order_by(PipelineJobRow.created_at.desc())
-        ).scalars()
-        for row in rows:
-            if (row.payload_json or {}).get("input_id") == input_id:
-                return row
-        return None
+                PipelineJobRow.payload_json["input_id"].as_string() == input_id,
+            ).order_by(
+                PipelineJobRow.created_at.desc()
+            ).limit(1)
+        ).scalar_one_or_none()
 
     def register_source(
         self,

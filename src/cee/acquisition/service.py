@@ -687,11 +687,15 @@ class SourceAcquisitionService:
             robots_url, allowed_domains=allowed_domains, request_hook=request_hook
         )
         if resource.status_code in {404, 410}:
+            # A robots redirect is evaluated in the context of its initial
+            # authority (RFC 9309 §2.3.1.2), not the redirect destination.
             parser = RobotFileParser(robots_url)
             parser.parse([])
             policy = RobotsPolicy(parser, (), "missing", resource.status_code)
         elif resource.status_code == 200:
             text = resource.body.decode("utf-8", errors="replace")
+            # Preserve the requesting origin even when robots.txt is served
+            # after a cross-authority redirect (RFC 9309 §2.3.1.2).
             parser = RobotFileParser(robots_url)
             parser.parse(text.splitlines())
             policy = RobotsPolicy(
