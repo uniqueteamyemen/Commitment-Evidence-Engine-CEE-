@@ -284,18 +284,17 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         evidence = self.create_pending_evidence(case_id)
         self.assertEqual(evidence["review_state"], "pending")
 
-        response = self.client.post(
-            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review",
-            json={
-                "action": "accept",
-                "reason": "The selected passage matches the source record.",
-                "decision_payload": {
-                    "checks": ["source_match", "locator_confirmed"],
-                    "review_schema": "v1",
-                },
-                "actor_id": "untrusted-body-actor",
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review"
+        decision_request = {
+            "action": "accept",
+            "reason": "The selected passage matches the source record.",
+            "decision_payload": {
+                "checks": ["source_match", "locator_confirmed"],
+                "review_schema": "v1",
             },
-        )
+            "actor_id": "untrusted-body-actor",
+        }
+        response = self.client.post(endpoint, json=decision_request)
         self.assertEqual(response.status_code, 201, response.text)
         result = response.json()
         reviewed = result["evidence"]
@@ -323,6 +322,15 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
             },
         })
         self.assertIsNotNone(event["created_at"])
+        self.assertFalse(result["idempotent_replay"])
+
+        replay = self.client.post(endpoint, json=decision_request)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["idempotent_replay"])
+        self.assertEqual(
+            replay.json()["review_event"]["review_event_id"],
+            event["review_event_id"],
+        )
 
         history = self.client.get(
             f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
