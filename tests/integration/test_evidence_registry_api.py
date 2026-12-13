@@ -279,6 +279,29 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+    def test_evidence_inspection_returns_verified_segment_and_lineage(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+
+        response = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/inspection"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+
+        self.assertEqual(result["evidence"]["evidence_id"], evidence["evidence_id"])
+        self.assertEqual(result["evidence"]["review_state"], "pending")
+        self.assertEqual(result["segment"]["segment_id"], evidence["locator"]["segment_id"])
+        self.assertEqual(result["segment"]["value"], "First line of evidence.")
+        self.assertEqual(result["segment"]["locator_type"], evidence["locator"]["locator_type"])
+        self.assertEqual(result["segment"]["locator"], evidence["locator"]["locator"])
+        self.assertEqual(result["source"]["source_id"], evidence["source_id"])
+        self.assertEqual(result["source"]["artifact_id"], evidence["provenance"]["source"]["artifact_id"])
+        self.assertEqual(result["source"]["artifact_sha256"], evidence["provenance"]["source"]["artifact_sha256"])
+        self.assertEqual(result["extraction"]["extraction_id"], evidence["provenance"]["extraction"]["extraction_id"])
+        self.assertEqual(result["extraction"]["artifact_id"], evidence["artifact_id"])
+        self.assertEqual(result["extraction"]["artifact_sha256"], evidence["provenance"]["extraction"]["artifact_sha256"])
+
     def test_review_decision_updates_pending_state_and_appends_audit_event(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
@@ -611,8 +634,10 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
                 json={"action": "accept", "reason": "Cross-tenant attempt."},
             )
             denied_history = other.get(endpoint + "/review-events")
+            denied_inspection = other.get(endpoint + "/inspection")
             self.assertEqual(denied_decision.status_code, 404)
             self.assertEqual(denied_history.status_code, 404)
+            self.assertEqual(denied_inspection.status_code, 404)
         finally:
             other.close()
             other_root.cleanup()

@@ -137,6 +137,28 @@ def build_evidence_router(
         except EvidenceNotFoundError as exc:
             raise HTTPException(status_code=404, detail="evidence not found") from exc
 
+    @router.get("/cases/{case_id}/evidence/{evidence_id}/inspection")
+    def inspect_evidence(
+        case_id: str,
+        evidence_id: str,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            return service.inspect_evidence(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                evidence_id=evidence_id,
+            )
+        except EvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except (EvidenceInputNotFoundError, EvidenceExtractionNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail="evidence source not found") from exc
+        except EvidenceIntegrityError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="stored evidence failed source or extraction integrity verification",
+            ) from exc
+
     @router.post(
         "/cases/{case_id}/evidence/{evidence_id}/review",
         status_code=201,
