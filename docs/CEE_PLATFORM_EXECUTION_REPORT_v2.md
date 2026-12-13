@@ -238,14 +238,23 @@ Implement Phase E in connected increments:
 
 **Deterministic matching contracts and execution — merged PR #28:** [Merged pull request](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/28), merge commit `a0ca92874e5e2ac65d084cee740401d5b2749317`. Adds the versioned draft/approve/revise contract lifecycle, SHA-256 approval seal, side-specific left/right source bindings across CSV/XLSX/DOCX-table/HTML-table/JSON-path extraction, exact all-keys one-to-one matching, explicit matched/unmatched/ambiguous/incomplete outcomes, tenant/case-scoped matching-run persistence, explicit `as_of`, source/extraction re-verification, and deterministic result/input hashes and replay. The academic-thesis and legal-accountant templates are illustrative mappings only. Post-merge verification on this exact `main` commit passed Kernel run [49161855971](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855971) (**164 unit tests**), MySQL/API run [49161855871](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855871) (**74 integration tests**, migration `0006_deterministic_matching`, model/migration parity and revision checks passed), and Frontend run [49161855829](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855829) (React/TypeScript production build passed). This is a deterministic matching vertical slice; it does not implement the separate profile-registry execution workflow, semantic/AI matching, multi-source record assembly, or the contract-builder UI.
 
-**Deferred Phase F work:** integrate normalized records into domain-specific profile signals and execution. Normalization does not automatically create or approve a domain `NormalizedSignal`, calculate a profile verdict, or mark evidence accepted. The merged React workspace does not claim a fully tested end-to-end journey through profile execution and export. Structured quantity/currency/party/event normalization is available only when the selected extracted segment itself has the declared structure; the system does not infer composite values by joining separate segments.
+**Phase E → Phase F boundary:** Phase E supplies source-verified evidence, review decisions, immutable normalization records, and inspection. Normalization does not automatically create or approve a domain `NormalizedSignal`, calculate a profile verdict, or mark evidence accepted. The Phase E React workspace supports the evidence workflow but is not yet an end-to-end profile execution and export journey. Structured quantity/currency/party/event normalization is available only when the selected extracted segment itself has the declared structure; the system does not infer composite values by joining separate segments.
 
 **Deferred source-matching specification:** PR #13 is closed without merge, so its `criterion-source-match` draft is not an approved contract on `main`. The preserved draft defines a five-field comparison payload, source/extraction anchor, ordered-token coverage, separate scope-term measurements, and `unicode-nfc-casefold-v1`; it explicitly labels itself pre-registration and does not authorize executable matching by itself. Before the Phase F researcher/source-matching path is implemented, revisit the draft and decide to adopt, amend, or replace it, including review of Arabic/multilingual normalization (diacritics, hamza variants, token boundaries, and case-fold behavior). This dependency is tracked in [Issue #26](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/issues/26), linked to [closed PR #13](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/13). PR #28 subsequently added deterministic exact record matching, but it does not implement the criterion/source semantic or lexical measurement draft; Issue #26 remains a required design dependency before that researcher-specific path.
 
 The idea of an upstream source group is useful provenance metadata. Its effect on a domain judgment belongs to the selected profile; a universal max/sum rule should not be imposed on the shared platform.
 ### Phase F — Profile execution and results
 
-PR #28 is merged as a Phase F deterministic matching-contract increment, documented above. Its matching-run persistence is separate from durable execution of the installed domain profile registry and does not satisfy the profile-execution checklist below.
+The following foundations were already present before PR #28 and must be reused rather than rebuilt:
+
+- **Profile registry and lifecycle — implemented.** `src/cee/platform.py` defines the shared registry, `list_profiles`, `get_profile`, and executable-profile checks. The commitment profile is marked implemented; the research profile is experimental; the historical reference profile is not executable.
+- **Profile evaluator adapters — implemented as callable functions.** `src/cee/profiles/commitment.py::assess_commitment` invokes the unchanged deterministic judge and returns an `AssessmentEnvelope`. `src/cee/profiles/research.py::assess_research_claim_source` returns the same envelope for the experimental lexical/numeric-anchor workflow. Unit tests exercise both adapters, the lifecycle boundaries, no-lookahead, and result sealing.
+- **Common result contract — implemented.** `AssessmentEnvelope` carries profile identity/version, run status, `as_of`, input/output hashes, evidence references, warnings, and limitations. Its canonical output is hash-sealed and validated.
+- **Generic manifest contract — implemented as a contract, not a connected service.** `RunInputRef` and immutable `RunManifest` record input hashes, evidence IDs, profile/ruleset versions, explicit `as_of`, software commit, and a canonical `manifest_sha256`. `tests/test_runtime_contracts.py::RunManifestTests` covers deterministic hashing and key validation.
+- **Generic run/result database schema — already migrated.** `RunManifestRow` and `AssessmentResultRow` exist in `src/cee/persistence/models.py`; `run_manifests` and `assessment_results` are created by migration `0001_initial_runtime.py`. These are schema foundations only: the current application repositories, services, and API do not write/read these generic profile-run rows.
+- **Matching-specific execution — implemented in PR #28.** The separate matching service persists `MatchingRunRow` with frozen contract identity, input/source snapshot, `as_of`, software/engine versions, result hash, and replay request. It exposes `POST .../matching-contracts/.../runs` and `GET /cases/{case_id}/matching-runs/{run_id}`; the GET path verifies stored result and run identity. The integration test replays the same request and cutoff and confirms the same run ID and result hash. This is a completed matching-run path, not the generic profile-registry run service.
+
+**Integration still missing:** there is no generic service that resolves a case's `profile_id/profile_version` to an evaluator, loads the selected persisted evidence/signals, constructs and persists the generic `RunManifest` plus `AssessmentEnvelope`/result, and exposes profile-run status/results through the API. `JobStage.ASSESSMENT` and `JobStage.REPORTING` exist as stage values, but the worker requires explicit handler registration; the current built-in acquisition/extraction integrations do not supply a generic profile assessment/reporting handler. The generic run/result rows are not referenced by the application repositories or API. No human-readable report or export bundle is produced. Matching-run replay and retrieval remain scoped to the matching engine and do not replace historical profile-run replay.
 
 Connect the completed evidence flow to the existing profile registry:
 
@@ -328,7 +337,7 @@ Existing kernel regression tests continue throughout. This sequence defers broad
 
 ## 9. Execution checklist
 
-Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four extraction items are checked. Following the user's 2026-12-13 instruction to update completed implementation work, all six Phase C input/acquisition items and all four Phase E evidence/lineage/normalization/inspection items are also checked against merged product code and verification evidence. Phase F profile execution/reporting, Phase G operations, and Phase H deferred governance/experiments remain unchecked.
+Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four extraction items are checked. Following the user's 2026-12-13 instruction to update completed implementation work, all six Phase C input/acquisition items and all four Phase E evidence/lineage/normalization/inspection items are also checked against merged product code and verification evidence. Phase F still has open end-to-end profile-run, export, generic replay, and unified activity-history acceptance rows; its delivered foundation sub-items are recorded in the detailed Phase F checklist. Phase G operations and post-platform governance/experiments remain unchecked.
 
 ### A. First real file
 
@@ -374,12 +383,35 @@ Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four
 
 ### F. Profiles, reports, and history
 
-- [ ] Durable profile execution service.
-- [ ] Run manifest and result persistence.
-- [ ] Result and exception inspection.
+The six original acceptance rows below remain unchecked where the complete profile-level workflow is not yet wired. The completed foundation slices are checked separately so they are not mistaken for missing work and are not rebuilt.
+
+- [ ] Durable profile execution service — generic case-to-profile orchestration, evaluator dispatch, evidence/signal loading, and durable worker/API flow remain to be connected.
+  - [x] Shared profile registry with implemented / experimental / reference-only lifecycle.
+  - [x] Callable commitment and research profile evaluators with a common sealed `AssessmentEnvelope`.
+  - [ ] Registry-to-evaluator dispatch and durable profile execution for a persisted case.
+
+- [ ] Run manifest and result persistence — the generic profile-run write/read path is not yet connected.
+  - [x] Immutable `RunInputRef` / `RunManifest` contract and canonical manifest hash.
+  - [x] Generic `run_manifests` and `assessment_results` database tables in migration `0001_initial_runtime`.
+  - [x] Separate matching-run persistence with input/source snapshot, result hash, and replay request (PR #28).
+  - [ ] Repository/service that stores and retrieves actual generic profile manifests and assessment results.
+
+- [ ] Result and exception inspection — the generic persisted profile-result view remains missing.
+  - [x] Hash-sealed `AssessmentEnvelope` carries run status, evidence IDs, warnings, limitations, and output hash.
+  - [x] Matching-run GET API returns the stored result and verifies result/run identity (PR #28).
+  - [ ] Case-scoped profile-run result and exception inspection, including missing inputs, conflicts, warnings, limitations, and source drill-down.
+
 - [ ] Human-readable and machine-readable export.
-- [ ] Historical run replay.
-- [ ] General platform activity history.
+  - [ ] Human-readable report generation/export.
+  - [ ] Machine-readable profile result and evidence-reference bundle export.
+
+- [ ] Historical run replay — matching-specific idempotent replay exists; generic profile replay from a stored `RunManifest` remains missing.
+  - [x] Matching run repeats the same request and `as_of` to the same run ID/result hash; verified by `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay`.
+  - [ ] Re-executable profile run from its stored manifest and frozen input/evidence references.
+
+- [ ] General platform activity history — current records are resource-specific, not one platform-wide activity stream.
+  - [x] Append-only evidence review events and separate source-observation / job histories.
+  - [ ] Unified case activity timeline covering intake, acquisition, extraction, evidence, normalization, review, profile runs, and exports.
 
 ### G. Frontend and operations
 
@@ -402,7 +434,9 @@ Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four
 
 **Verified main baseline:** `a0ca92874e5e2ac65d084cee740401d5b2749317`. Phases A, B, and D remain closed. Phase C's six input/acquisition checklist items and Phase E's four evidence/lineage/normalization/inspection checklist items are now marked complete based on the merged implementations and their recorded tests. PR #28 is merged and adds the deterministic matching-contract vertical slice; its post-merge evidence is recorded above. There were no open pull requests at this verified main baseline.
 
-**Next implementation task from the existing Phase F plan:** implement the durable profile execution service that selects and invokes an installed profile, assembles and persists a profile-scoped run manifest with explicit `as_of`, profile/ruleset version, software revision and hashes, persists result/source references, and exposes missing items, conflicts, warnings and limitations. Then complete human-readable and machine-readable exports and historical replay. PR #28's matching-run persistence does not satisfy this separate profile-registry execution requirement; all six Phase F checklist items therefore remain unchecked.
+**Next implementation task from the existing Phase F plan:** connect the already implemented profile registry, callable commitment/research evaluators, sealed `AssessmentEnvelope`, `RunManifest` contract, and existing `RunManifestRow` / `AssessmentResultRow` schema into one generic profile-run service. It should select the case's installed profile, resolve and validate the evaluator, load the case's eligible evidence/signals at the explicit `as_of`, persist the frozen manifest and result, and expose the run and its exceptions through a tenant-scoped API. Reuse the durable worker/job foundation where the execution requires it. Do not rebuild the profile registry, evaluators, manifest contract, schema, or PR #28 matching-run path.
+
+After that service is integrated, complete the profile-level report/export path and replay from stored manifests. The matching-specific result retrieval and same-request replay delivered by PR #28 are already complete for that engine; they do not yet provide generic profile-run exports or profile-run replay. The overall Phase F acceptance rows stay open until their stated end-to-end scope is met.
 
 **Researcher/source-matching dependency:** before implementing that specific researcher path, return to open Issue #26 and the unmerged PR #13 draft, decide whether to adopt, amend, or replace it, and review Arabic/multilingual tokenization and normalization. This is a dependency for that path, not a new global gate for unrelated Phase F profile execution.
 
