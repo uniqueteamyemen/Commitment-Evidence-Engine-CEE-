@@ -29,6 +29,12 @@ class EvidenceReviewRequest(BaseModel):
     decision_payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class EvidenceNormalizationRequest(BaseModel):
+    value_path: str = Field(min_length=1, max_length=512)
+    value_type: Literal["date", "datetime", "quantity", "currency", "identifier", "party", "event"]
+    raw_value: Any
+
+
 class EvidenceRegistrationRequest(BaseModel):
     input_id: str = Field(min_length=1, max_length=64)
     extraction_id: str = Field(min_length=1, max_length=64)
@@ -178,6 +184,59 @@ def build_evidence_router(
                 evidence_id=evidence_id,
                 limit=limit,
                 offset=offset,
+            )
+        except EvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.post(
+        "/cases/{case_id}/evidence/{evidence_id}/normalizations",
+        status_code=201,
+    )
+    def normalize_evidence_value(
+        case_id: str,
+        evidence_id: str,
+        request: EvidenceNormalizationRequest,
+        response: Response,
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            result = service.normalize_evidence_value(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                evidence_id=evidence_id,
+                value_path=request.value_path,
+                value_type=request.value_type,
+                raw_value=request.raw_value,
+            )
+            if result["idempotent_replay"]:
+                response.status_code = 200
+            return result
+        except EvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="evidence not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/cases/{case_id}/evidence/{evidence_id}/normalizations")
+    def list_normalizations(
+        case_id: str,
+        evidence_id: str,
+        limit: int = Query(default=100, ge=1, le=250),
+        offset: int = Query(default=0, ge=0),
+        value_path: str | None = Query(default=None, min_length=1, max_length=512),
+        value_type: str | None = Query(default=None, min_length=1, max_length=32),
+        context: Any = Depends(context_dependency),
+    ) -> dict[str, Any]:
+        try:
+            return service.list_normalizations(
+                tenant_id=context.tenant_id,
+                case_id=case_id,
+                evidence_id=evidence_id,
+                limit=limit,
+                offset=offset,
+                value_path=value_path,
+                value_type=value_type,
             )
         except EvidenceNotFoundError as exc:
             raise HTTPException(status_code=404, detail="evidence not found") from exc

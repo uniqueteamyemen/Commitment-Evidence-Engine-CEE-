@@ -11,6 +11,7 @@ from ..extraction.models import EXTRACTION_RESULT_MEDIA_TYPE
 from ..extraction.repository import ExtractionRepository
 from ..persistence.models import EvidenceRecordRow
 from ..schema import canonical_bytes
+from .normalization import NORMALIZATION_CONTRACT, normalize_typed_value
 from .repository import EvidenceRepository
 
 
@@ -418,6 +419,132 @@ class EvidenceService:
             "evidence": self._row_dict(row),
             "review_event": self._review_event_dict(event),
             "idempotent_replay": idempotent_replay,
+        }
+
+    @staticmethod
+    def _normalization_row_dict(row: Any) -> dict[str, Any]:
+        return {
+            "normalization_id": row.normalization_id,
+            "case_id": row.case_id,
+            "evidence_id": row.evidence_id,
+            "value_path": row.value_path,
+            "value_type": row.value_type,
+            "normalizer_id": row.normalizer_id,
+            "normalizer_version": row.normalizer_version,
+            "raw_value": row.raw_value_json,
+            "normalized_value": row.normalized_value_json,
+            "input_sha256": row.input_sha256,
+            "output_sha256": row.output_sha256,
+            "source_locator": row.source_locator_json,
+            "provenance": row.provenance_json,
+            "created_at": row.created_at,
+        }
+
+    def normalize_evidence_value(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        value_path: str,
+        value_type: str,
+        raw_value: Any,
+    ) -> dict[str, Any]:
+        """Persist a deterministic versioned normalization anchored to one evidence locator."""
+        if not isinstance(value_path, str) or not value_path.strip():
+            raise ValueError("value_path must be a non-empty string")
+        value_path = value_path.strip()
+        if len(value_path) > 512:
+            raise ValueError("value_path must not exceed 512 characters")
+
+        evidence = self.repository.get_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        normalized = normalize_typed_value(value_type, raw_value)
+        raw_json = normalized["raw_value"]
+        normalized_json = normalized["normalized_value"]
+        input_sha256 = hashlib.sha256(canonical_bytes(raw_json)).hexdigest()
+        output_sha256 = hashlib.sha256(canonical_bytes(normalized_json)).hexdigest()
+        identity = {
+            "contract": NORMALIZATION_CONTRACT,
+            "tenant_id": tenant_id,
+            "case_id": case_id,
+            "evidence_id": evidence_id,
+            "value_path": value_path,
+            "value_type": value_type,
+            "normalizer_id": normalized["normalizer_id"],
+            "normalizer_version": normalized["normalizer_version"],
+            "input_sha256": input_sha256,
+        }
+        normalization_id = "norm-" + hashlib.sha256(canonical_bytes(identity)).hexdigest()[:59]
+        provenance_json = {
+            "contract": NORMALIZATION_CONTRACT,
+            "normalizer_id": normalized["normalizer_id"],
+            "normalizer_version": normalized["normalizer_version"],
+            "transformations": normalized["transformations"],
+            "assumptions": [],
+            "source_evidence_id": evidence_id,
+            "source_locator": evidence.locator_json,
+            "input_sha256": input_sha256,
+            "output_sha256": output_sha256,
+        }
+        row, replay = self.repository.create_normalization(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            normalization_id=normalization_id,
+            value_path=value_path,
+            value_type=value_type,
+            normalizer_id=normalized["normalizer_id"],
+            normalizer_version=normalized["normalizer_version"],
+            raw_value_json=raw_json,
+            normalized_value_json=normalized_json,
+            input_sha256=input_sha256,
+            output_sha256=output_sha256,
+            source_locator_json=evidence.locator_json,
+            provenance_json=provenance_json,
+        )
+        return {
+            "normalization": self._normalization_row_dict(row),
+            "idempotent_replay": replay,
+        }
+
+    def list_normalizations(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        value_path: str | None = None,
+        value_type: str | None = None,
+    ) -> dict[str, Any]:
+        if value_path is not None and (not value_path.strip() or len(value_path) > 512):
+            raise ValueError("value_path must contain 1-512 characters")
+        if value_type is not None and value_type not in {
+            "date", "datetime", "quantity", "currency", "identifier", "party", "event"
+        }:
+            raise ValueError("unsupported value_type filter")
+        rows, total = self.repository.list_normalizations_for_evidence(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            limit=limit,
+            offset=offset,
+            value_path=value_path.strip() if value_path is not None else None,
+            value_type=value_type,
+        )
+        return {
+            "case_id": case_id,
+            "evidence_id": evidence_id,
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "results": [self._normalization_row_dict(row) for row in rows],
         }
 
     def list_review_events(

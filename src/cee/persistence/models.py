@@ -307,7 +307,7 @@ class EvidenceNormalizationRow(Base):
     value_type: Mapped[str] = mapped_column(String(32), nullable=False)
     normalizer_id: Mapped[str] = mapped_column(String(80), nullable=False)
     normalizer_version: Mapped[str] = mapped_column(String(40), nullable=False)
-    raw_value_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    raw_value_json: Mapped[object] = mapped_column(JSON, nullable=False)
     normalized_value_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     output_sha256: Mapped[str] = mapped_column(String(64), nullable=False)

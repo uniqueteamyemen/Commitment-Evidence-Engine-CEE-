@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import mysql
 
 
 revision = "0005_evidence_normalizations"
@@ -34,7 +35,7 @@ def upgrade() -> None:
         sa.Column("output_sha256", sa.String(64), nullable=False),
         sa.Column("source_locator_json", sa.JSON(), nullable=False),
         sa.Column("provenance_json", sa.JSON(), nullable=False),
-        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("created_at", mysql.DATETIME(fsp=6), nullable=False),
         sa.ForeignKeyConstraint(
             ["tenant_id", "case_id", "evidence_id"],
             ["evidence_records.tenant_id", "evidence_records.case_id", "evidence_records.evidence_id"],
