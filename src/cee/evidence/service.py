@@ -1,0 +1,380 @@
+"""Evidence registration over verified Phase C and Phase D artifacts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
+from ..extraction.models import EXTRACTION_RESULT_MEDIA_TYPE
+from ..extraction.repository import ExtractionRepository
+from ..persistence.models import EvidenceRecordRow
+from ..schema import canonical_bytes
+from .repository import EvidenceRepository
+
+
+class EvidenceInputNotFoundError(LookupError):
+    """The input is not visible in the trusted tenant/case scope."""
+
+
+class EvidenceExtractionNotFoundError(LookupError):
+    """The requested extraction is not visible for the input."""
+
+
+class EvidenceSegmentNotFoundError(LookupError):
+    """The requested segment does not exist in the exact extraction result."""
+
+
+class EvidenceNotEligibleError(ValueError):
+    """The extraction result cannot supply a reviewable evidence segment."""
+
+
+class EvidenceIntegrityError(RuntimeError):
+    """The source or extraction artifact failed provenance/integrity checks."""
+
+
+class EvidenceService:
+    """Register selected extraction segments as immutable, pending evidence."""
+
+    ELIGIBLE_EXTRACTION_STATES = frozenset({"extracted", "partial"})
+    EVIDENCE_PROVENANCE_CONTRACT = "cee-evidence-provenance-v1"
+    EVIDENCE_IDENTITY_VERSION = "evidence-segment-registration-v1"
+
+    def __init__(
+        self,
+        *,
+        repository: EvidenceRepository,
+        extraction_repository: ExtractionRepository,
+        store: ArtifactStore,
+    ) -> None:
+        self.repository = repository
+        self.extraction_repository = extraction_repository
+        self.store = store
+
+    @staticmethod
+    def _required_text(value: Any, name: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise EvidenceIntegrityError(f"Stored extraction is missing {name}.")
+        return value
+
+    def _load_extraction(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        input_id: str,
+        extraction_id: str,
+    ) -> dict[str, Any]:
+        input_row = self.extraction_repository.get_input(
+            tenant_id=tenant_id, case_id=case_id, input_id=input_id
+        )
+        if input_row is None:
+            raise EvidenceInputNotFoundError(input_id)
+
+        extraction_observation = self.extraction_repository.latest_matching_extraction(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=input_id,
+            extraction_id=extraction_id,
+        )
+        if extraction_observation is None:
+            raise EvidenceExtractionNotFoundError(extraction_id)
+        if extraction_observation.outcome not in self.ELIGIBLE_EXTRACTION_STATES:
+            raise EvidenceNotEligibleError(
+                f"Extraction state {extraction_observation.outcome!r} has no registerable text segments."
+            )
+
+        details = extraction_observation.observation_json or {}
+        source_id = self._required_text(details.get("source_observation_id"), "source observation ID")
+        source_artifact_id = self._required_text(details.get("source_artifact_id"), "source artifact ID")
+        extraction_artifact_id = self._required_text(details.get("extraction_artifact_id"), "extraction artifact ID")
+
+        source_artifact = self.extraction_repository.get_source_artifact(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=input_id,
+            artifact_id=source_artifact_id,
+        )
+        source_observation = self.extraction_repository.get_source_observation(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=input_id,
+            source_observation_id=source_id,
+            artifact_id=source_artifact_id,
+        )
+        extraction_artifact = self.extraction_repository.get_artifact(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            artifact_id=extraction_artifact_id,
+        )
+        if source_artifact is None or source_observation is None or extraction_artifact is None:
+            raise EvidenceIntegrityError("The stored extraction lineage is incomplete or outside this input.")
+        if (
+            extraction_artifact.artifact_kind != "extraction_result"
+            or extraction_artifact.media_type != EXTRACTION_RESULT_MEDIA_TYPE
+            or extraction_artifact.parent_artifact_id != source_artifact.artifact_id
+        ):
+            raise EvidenceIntegrityError("The extraction artifact is not the verified child of the selected source.")
+        source_details = source_observation.observation_json or {}
+        source_observation_sha256 = source_details.get("sha256") or source_details.get("artifact_sha256")
+        if source_observation_sha256 is not None and source_observation_sha256 != source_artifact.artifact_sha256:
+            raise EvidenceIntegrityError("The source observation references a different source digest.")
+        if details.get("source_sha256") != source_artifact.artifact_sha256:
+            raise EvidenceIntegrityError("The extraction observation references a different source digest.")
+
+        try:
+            # Verify the original bytes as well as the derived package. No source bytes are changed.
+            with self.store.open_verified(
+                source_artifact.storage_key,
+                expected_sha256=source_artifact.artifact_sha256,
+                expected_byte_length=source_artifact.byte_length,
+            ):
+                pass
+            with self.store.open_verified(
+                extraction_artifact.storage_key,
+                expected_sha256=extraction_artifact.artifact_sha256,
+                expected_byte_length=extraction_artifact.byte_length,
+            ) as stream:
+                package_bytes = stream.read()
+        except (FileNotFoundError, ArtifactIntegrityError, OSError) as exc:
+            raise EvidenceIntegrityError("A source or extraction artifact is missing or fails SHA-256/length verification.") from exc
+
+        try:
+            document = json.loads(package_bytes)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise EvidenceIntegrityError("The stored extraction package is not valid JSON.") from exc
+        if not isinstance(document, dict):
+            raise EvidenceIntegrityError("The stored extraction package must be a JSON object.")
+        source_doc = document.get("source")
+        extractor_doc = document.get("extractor")
+        if not isinstance(source_doc, dict) or not isinstance(extractor_doc, dict):
+            raise EvidenceIntegrityError("The extraction package is missing source or extractor metadata.")
+        if (
+            document.get("extraction_id") != extraction_id
+            or source_doc.get("source_id") != source_id
+            or source_doc.get("artifact_id") != source_artifact.artifact_id
+            or source_doc.get("sha256") != source_artifact.artifact_sha256
+            or extractor_doc.get("version") != details.get("extractor_version")
+            or document.get("contract_version") != details.get("contract_version")
+            or document.get("status") != extraction_observation.outcome
+            or document.get("input_id") != input_id
+        ):
+            raise EvidenceIntegrityError("Extraction package metadata does not match its persisted source observation.")
+        segments = document.get("segments")
+        if not isinstance(segments, list):
+            raise EvidenceIntegrityError("The extraction package has no segment collection.")
+
+        return {
+            "input": input_row,
+            "source_artifact": source_artifact,
+            "source_observation": source_observation,
+            "extraction_observation": extraction_observation,
+            "extraction_artifact": extraction_artifact,
+            "document": document,
+            "segments": segments,
+            "source_id": source_id,
+            "extraction_id": extraction_id,
+        }
+
+    def list_segments(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        input_id: str,
+        extraction_id: str,
+    ) -> dict[str, Any]:
+        context = self._load_extraction(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=input_id,
+            extraction_id=extraction_id,
+        )
+        document = context["document"]
+        return {
+            "case_id": case_id,
+            "input_id": input_id,
+            "extraction_id": extraction_id,
+            "source_id": context["source_id"],
+            "source_artifact_id": context["source_artifact"].artifact_id,
+            "source_artifact_sha256": context["source_artifact"].artifact_sha256,
+            "extraction_artifact_id": context["extraction_artifact"].artifact_id,
+            "extraction_artifact_sha256": context["extraction_artifact"].artifact_sha256,
+            "extractor_version": document["extractor"]["version"],
+            "contract_version": document["contract_version"],
+            "status": document["status"],
+            "total": len(context["segments"]),
+            "segments": context["segments"],
+        }
+
+    @staticmethod
+    def _evidence_id(
+        *,
+        tenant_id: str,
+        case_id: str,
+        source_id: str,
+        extraction_id: str,
+        segment_id: str,
+        source_sha256: str,
+        extraction_sha256: str,
+    ) -> str:
+        identity = {
+            "identity_version": EvidenceService.EVIDENCE_IDENTITY_VERSION,
+            "tenant_id": tenant_id,
+            "case_id": case_id,
+            "source_id": source_id,
+            "source_sha256": source_sha256,
+            "extraction_id": extraction_id,
+            "extraction_sha256": extraction_sha256,
+            "segment_id": segment_id,
+        }
+        digest = hashlib.sha256(canonical_bytes(identity)).hexdigest()
+        return "ev-" + digest[:61]
+
+    @staticmethod
+    def _row_dict(row: EvidenceRecordRow, *, idempotent_replay: bool = False) -> dict[str, Any]:
+        return {
+            "evidence_id": row.evidence_id,
+            "case_id": row.case_id,
+            "artifact_id": row.artifact_id,
+            "source_id": row.source_id,
+            "evidence_kind": row.evidence_kind,
+            "locator": row.locator_json,
+            "provenance": row.provenance_json,
+            "review_state": row.review_state,
+            "recorded_at": row.recorded_at,
+            "reviewed_at": row.reviewed_at,
+            "reviewer_id": row.reviewer_id,
+            "decision_id": row.decision_id,
+            "idempotent_replay": idempotent_replay,
+        }
+
+    def register_segment(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        input_id: str,
+        extraction_id: str,
+        segment_id: str,
+    ) -> dict[str, Any]:
+        context = self._load_extraction(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=input_id,
+            extraction_id=extraction_id,
+        )
+        matches = [
+            segment for segment in context["segments"]
+            if isinstance(segment, dict) and segment.get("segment_id") == segment_id
+        ]
+        if not matches:
+            raise EvidenceSegmentNotFoundError(segment_id)
+        if len(matches) != 1:
+            raise EvidenceIntegrityError("The extraction package contains duplicate segment IDs.")
+        segment = matches[0]
+        evidence_kind = segment.get("kind")
+        locator_type = segment.get("locator_type")
+        locator = segment.get("locator")
+        metadata = segment.get("metadata", {})
+        if (
+            not isinstance(evidence_kind, str) or not evidence_kind.strip()
+            or len(evidence_kind) > 48
+            or not isinstance(locator_type, str) or not locator_type.strip()
+            or not isinstance(locator, dict) or not locator
+            or not isinstance(metadata, dict)
+            or "value" not in segment
+        ):
+            raise EvidenceIntegrityError("The selected segment is missing its kind, value, metadata, or exact source locator.")
+
+        source_artifact = context["source_artifact"]
+        extraction_artifact = context["extraction_artifact"]
+        document = context["document"]
+        extractor = document["extractor"]
+        locator_json = {
+            "segment_id": segment_id,
+            "locator_type": locator_type,
+            "locator": locator,
+        }
+        provenance_json = {
+            "provenance_contract": self.EVIDENCE_PROVENANCE_CONTRACT,
+            "source": {
+                "source_id": context["source_id"],
+                "source_kind": context["source_observation"].source_kind,
+                "artifact_id": source_artifact.artifact_id,
+                "artifact_sha256": source_artifact.artifact_sha256,
+            },
+            "extraction": {
+                "extraction_id": extraction_id,
+                "extraction_observation_id": context["extraction_observation"].source_id,
+                "contract_version": document["contract_version"],
+                "artifact_id": extraction_artifact.artifact_id,
+                "artifact_sha256": extraction_artifact.artifact_sha256,
+                "parent_artifact_id": extraction_artifact.parent_artifact_id,
+                "extractor_id": extractor.get("id"),
+                "extractor_code_version": extractor.get("code_version"),
+                "extractor_version": extractor.get("version"),
+                "runtime_dependencies": extractor.get("runtime_dependencies", []),
+            },
+            "segment": {
+                "segment_id": segment_id,
+                "kind": evidence_kind,
+                "metadata": metadata,
+            },
+        }
+        evidence_id = self._evidence_id(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            source_id=context["source_id"],
+            extraction_id=extraction_id,
+            segment_id=segment_id,
+            source_sha256=source_artifact.artifact_sha256,
+            extraction_sha256=extraction_artifact.artifact_sha256,
+        )
+        row, replay = self.repository.register(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            artifact_id=extraction_artifact.artifact_id,
+            source_id=context["source_id"],
+            evidence_kind=evidence_kind,
+            locator_json=locator_json,
+            provenance_json=provenance_json,
+        )
+        return self._row_dict(row, idempotent_replay=replay)
+
+    def list_evidence(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        review_state: str | None = None,
+    ) -> dict[str, Any]:
+        rows, total = self.repository.list_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            limit=limit,
+            offset=offset,
+            review_state=review_state,
+        )
+        return {
+            "case_id": case_id,
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "results": [self._row_dict(row) for row in rows],
+        }
+
+    def get_evidence(
+        self, *, tenant_id: str, case_id: str, evidence_id: str
+    ) -> dict[str, Any]:
+        row = self.repository.get_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        return self._row_dict(row)
