@@ -619,9 +619,12 @@ class EvidenceService:
     ) -> dict[str, Any]:
         if value_path is not None and (not value_path.strip() or len(value_path) > 512):
             raise ValueError("value_path must contain 1-512 characters")
-        if value_type is not None and value_type not in {
-            "date", "datetime", "quantity", "currency", "identifier", "party", "event"
-        }:
+        if value_type is not None and (
+            not isinstance(value_type, str)
+            or value_type not in {
+                "date", "datetime", "quantity", "currency", "identifier", "party", "event"
+            }
+        ):
             raise ValueError("unsupported value_type filter")
         rows, total = self.repository.list_normalizations_for_evidence(
             tenant_id=tenant_id,
