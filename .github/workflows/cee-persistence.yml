@@ -10,6 +10,8 @@ on:
       - "pyproject.toml"
       - "src/cee/acquisition/**"
       - "src/cee/extraction/**"
+      - "src/cee/evidence/**"
+      - "src/cee/matching/**"
       - "src/cee/api/**"
       - "src/cee/artifacts/**"
       - "src/cee/jobs/**"

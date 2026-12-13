@@ -531,6 +531,28 @@ class EvidenceService:
             raise EvidenceIntegrityError("Extracted segment value is not canonical JSON.") from exc
         return evidence, segment, raw_value
 
+    def load_verified_segment(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+    ) -> dict[str, Any]:
+        """Return a source-verified extracted segment for deterministic domain execution."""
+        evidence, segment, raw_value = self._load_evidence_segment(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        provenance = evidence.provenance_json
+        return {
+            "evidence": self._row_dict(evidence),
+            "segment": segment,
+            "raw_value": raw_value,
+            "source": provenance["source"],
+            "extraction": provenance["extraction"],
+        }
+
     def inspect_evidence(
         self,
         *,
