@@ -702,6 +702,12 @@ export default function EvidenceWorkspace({ caseId }: Props) {
                             </div>
                             <p className="mt-2 break-all font-mono text-[10px] text-slate-500">Input: {item.input_sha256}</p>
                             <p className="break-all font-mono text-[10px] text-slate-500">Output: {item.output_sha256}</p>
+                            <details className="mt-2 rounded border border-slate-200 bg-white p-2">
+                              <summary className="cursor-pointer text-xs font-semibold text-slate-600">Transformation and provenance</summary>
+                              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-slate-600">{pretty(item.provenance)}</pre>
+                              <p className="mt-2 text-[10px] font-semibold text-slate-500">Exact source locator</p>
+                              <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words text-[10px] text-slate-600">{pretty(item.source_locator)}</pre>
+                            </details>
                           </div>
                         ))}
                       </div>
