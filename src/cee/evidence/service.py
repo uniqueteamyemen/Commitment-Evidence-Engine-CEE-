@@ -479,13 +479,24 @@ class EvidenceService:
             input_id=source_observation.input_id,
             extraction_id=extraction_id,
         )
+        expected_extractor = context["document"]["extractor"]
+        expected_runtime = expected_extractor.get("runtime_dependencies", [])
         if (
             evidence.source_id != context["source_id"]
             or evidence.artifact_id != context["extraction_artifact"].artifact_id
+            or source_details.get("source_id") != context["source_id"]
             or source_details.get("artifact_id") != context["source_artifact"].artifact_id
             or source_details.get("artifact_sha256") != context["source_artifact"].artifact_sha256
+            or extraction_details.get("extraction_id") != context["extraction_id"]
+            or extraction_details.get("extraction_observation_id") != context["extraction_observation"].source_id
+            or extraction_details.get("contract_version") != context["document"].get("contract_version")
             or extraction_details.get("artifact_id") != context["extraction_artifact"].artifact_id
             or extraction_details.get("artifact_sha256") != context["extraction_artifact"].artifact_sha256
+            or extraction_details.get("parent_artifact_id") != context["source_artifact"].artifact_id
+            or extraction_details.get("extractor_id") != expected_extractor.get("id")
+            or extraction_details.get("extractor_code_version") != expected_extractor.get("code_version")
+            or extraction_details.get("extractor_version") != expected_extractor.get("version")
+            or canonical_bytes(extraction_details.get("runtime_dependencies")) != canonical_bytes(expected_runtime)
         ):
             raise EvidenceIntegrityError("Evidence provenance no longer matches the verified extraction lineage.")
 
@@ -502,6 +513,7 @@ class EvidenceService:
             or segment.get("locator_type") != locator.get("locator_type")
             or canonical_bytes(segment.get("locator")) != canonical_bytes(locator.get("locator"))
             or segment.get("kind") != segment_details.get("kind")
+            or canonical_bytes(segment.get("metadata", {})) != canonical_bytes(segment_details.get("metadata", {}))
         ):
             raise EvidenceIntegrityError("Evidence locator or segment kind differs from the immutable extraction package.")
 
