@@ -48,6 +48,9 @@ from ..services.artifact_intake import (
     UploadTooLargeError,
 )
 from ..storage import ArtifactStorage, LocalFilesystemArtifactStorage
+from ..profiles.execution import CommitmentProfileRunService
+from ..profiles.routes import build_profile_run_router
+from ..runtime.repository import ProfileRunRepository
 
 
 logger = logging.getLogger(__name__)
@@ -225,6 +228,7 @@ def create_app(
     storage: ArtifactStorage,
     context_provider: Callable[[], RequestContext],
     max_upload_bytes: int = 25 * 1024 * 1024,
+    software_commit_sha: str | None = None,
     source_adapter_registry: SourceAdapterRegistry | None = None,
     source_adapter_modules: tuple[str, ...] | None = None,
     source_max_attempts_ceiling: int | None = None,
@@ -279,6 +283,17 @@ def create_app(
         extraction_repository=extraction_service.repository,
         store=extraction_service.store,
     )
+    profile_run_repository = ProfileRunRepository(session_factory)
+    configured_software_commit = (
+        software_commit_sha
+        or os.environ.get("CEE_SOFTWARE_COMMIT_SHA")
+        or os.environ.get("GITHUB_SHA")
+    )
+    profile_run_service = CommitmentProfileRunService(
+        repository=profile_run_repository,
+        evidence_service=evidence_service,
+        software_commit_sha=configured_software_commit,
+    )
 
     def current_context() -> RequestContext:
         try:
@@ -293,6 +308,7 @@ def create_app(
 
     extraction_router = build_extraction_router(extraction_service, current_context)
     evidence_router = build_evidence_router(evidence_service, current_context)
+    profile_run_router = build_profile_run_router(profile_run_service, current_context)
 
     reconcile_stop = Event()
     reconcile_thread: Thread | None = None
@@ -344,8 +360,12 @@ def create_app(
     app.state.extraction_service = extraction_service
     app.state.evidence_repository = evidence_repository
     app.state.evidence_service = evidence_service
+    app.state.profile_run_repository = profile_run_repository
+    app.state.profile_run_service = profile_run_service
+    app.state.software_commit_sha = configured_software_commit
     app.include_router(extraction_router)
     app.include_router(evidence_router)
+    app.include_router(profile_run_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
