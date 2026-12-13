@@ -186,6 +186,21 @@ class ExtractionRepository:
                 return None
             return row
 
+    def get_source_observation_by_id(
+        self, *, tenant_id: str, case_id: str, source_observation_id: str
+    ) -> SourceObservationRow | None:
+        """Resolve an acquired source observation to its owning input in this case."""
+        with self._session_factory() as session:
+            return session.execute(
+                select(SourceObservationRow).where(
+                    SourceObservationRow.tenant_id == tenant_id,
+                    SourceObservationRow.case_id == case_id,
+                    SourceObservationRow.source_id == source_observation_id,
+                    SourceObservationRow.source_kind != "extraction",
+                    SourceObservationRow.outcome == "acquired",
+                )
+            ).scalar_one_or_none()
+
     def get_source_artifact(
         self, *, tenant_id: str, case_id: str, input_id: str, artifact_id: str
     ) -> ArtifactRow | None:
