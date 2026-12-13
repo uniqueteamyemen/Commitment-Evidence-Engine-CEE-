@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Sequence
 from uuid import uuid4
 
 from ..evidence.service import EvidenceService
 from ..judge import RULESET_VERSION
-from ..platform import require_executable_profile
+from ..platform import require_executable_profile, seal_assessment
 from ..runtime.contracts import RunEvidenceRef, RunManifest
 from ..schema import (
     EvidenceRecord,
@@ -298,6 +299,15 @@ class CommitmentProfileRunService:
             as_of=cutoff,
             ruleset_version=RULESET_VERSION,
         )
+        result = seal_assessment(replace(
+            result,
+            limitations=tuple(dict.fromkeys((
+                *result.limitations,
+                "C0 approval_id and reviewer_id are supplied in the frozen commitment snapshot; CEE verifies its content hash and source-evidence lineage but does not independently authenticate the external approver in this runtime.",
+                "This run endpoint executes commitment.quantity_threshold/0.1 only. It does not execute the experimental research profile or the deferred PR #13 source-matching specification.",
+                "No EvidenceCoverageContract is supplied by this run endpoint; the judge retains its existing unknown/incomplete coverage behavior.",
+            ))),
+        ))
 
         normalization_snapshots = [
             {
