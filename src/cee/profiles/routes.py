@@ -17,6 +17,7 @@ from ..schema import (
 )
 from .execution import (
     CommitmentProfileRunService,
+    ProfileRunConfigurationError,
     ProfileRunInputError,
     ProfileRunIntegrityError,
 )
@@ -117,6 +118,8 @@ def build_profile_run_router(
                 normalization_ids=request.normalization_ids,
                 as_of=request.as_of,
             )
+        except ProfileRunConfigurationError as exc:
+            raise HTTPException(status_code=503, detail="profile run software revision is not configured") from exc
         except RunCaseNotFoundError as exc:
             raise HTTPException(status_code=404, detail="case not found") from exc
         except (RunEvidenceNotFoundError, RunNormalizationNotFoundError) as exc:
