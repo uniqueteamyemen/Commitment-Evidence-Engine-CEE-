@@ -280,6 +280,42 @@ class EvidenceRecordRow(Base):
     decision_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
+class EvidenceNormalizationRow(Base):
+    __tablename__ = "evidence_normalizations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id", "evidence_id"],
+            ["evidence_records.tenant_id", "evidence_records.case_id", "evidence_records.evidence_id"],
+            name="fk_evidence_normalizations_evidence", ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "tenant_id", "case_id", "normalization_id",
+            name="uq_evidence_normalizations_case_id",
+        ),
+        Index(
+            "ix_evidence_normalizations_evidence_created",
+            "tenant_id", "case_id", "evidence_id", "created_at",
+        ),
+        _TABLE_OPTIONS,
+    )
+
+    normalization_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    value_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    value_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    normalizer_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    normalizer_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    raw_value_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    normalized_value_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    output_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_locator_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    provenance_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
 class ReviewEventRow(Base):
     __tablename__ = "review_events"
     __table_args__ = (
