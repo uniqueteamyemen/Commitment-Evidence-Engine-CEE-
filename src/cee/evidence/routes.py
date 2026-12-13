@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .repository import (
     EvidenceCaseNotFoundError,
@@ -31,9 +31,10 @@ class EvidenceReviewRequest(BaseModel):
 
 
 class EvidenceNormalizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     value_path: str = Field(min_length=1, max_length=512)
     value_type: Literal["date", "datetime", "quantity", "currency", "identifier", "party", "event"]
-    raw_value: Any
 
 
 class EvidenceRegistrationRequest(BaseModel):
@@ -209,7 +210,6 @@ def build_evidence_router(
                 evidence_id=evidence_id,
                 value_path=request.value_path,
                 value_type=request.value_type,
-                raw_value=request.raw_value,
             )
             if result["idempotent_replay"]:
                 response.status_code = 200
