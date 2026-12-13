@@ -1,8 +1,8 @@
 # CEE Platform Execution Report v2
 
-**Updated:** 2026-12-13  
+**Updated:** 2026-12-14  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified current main commit:** 32b89ab3f76ee0ee1bcc86298a87018e6502d1bd  
+**Verified current main commit:** 5d474060c4b2190219a4e7940588b8f9f699a5bf  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -18,20 +18,26 @@ The platform is to be built end-to-end before domain campaigns. During platform 
 
 ### Checklist ownership
 
-Task boxes are manually controlled. On 2026-12-13, the user explicitly directed that Phase D be closed after verification; this authorizes marking only the four extraction-specific Phase D items complete. All other unchecked boxes remain unchanged unless the user authorizes their update. Code changes, CI, or inferred completion do not silently change a box.
+Task boxes are manually controlled. Phase A was closed on 2026-12-12 and Phase D on 2026-12-13 by explicit user direction after their respective verification. On 2026-12-13, the user explicitly authorized reconciling completed Phase C and Phase E checklist items against merged implementation and verification evidence; the six Phase C items and four Phase E items are marked complete in this update. All other unchecked boxes remain unchanged. Code changes or CI alone do not silently change a box.
 
 ## 2. Verified repository baseline
 
-The current baseline was checked against GitHub at `main` commit `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd`.
+The current baseline was checked against GitHub at `main` commit `5d474060c4b2190219a4e7940588b8f9f699a5bf` after PR #30 merged.
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PRs #17, #18, #19, #20, #24, and #25 merged; PRs #6, #13, and #16 closed without merge; no open PRs |
-| Current main commit | `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd` |
+| Pull requests | PRs #28 and #30 merged; Phase C/E implementation PRs #17–25 (except PR #13, closed without merge) and documentation PR #27 merged; PR #29 remains open for this execution-report reconciliation; PRs #6, #13, and #16 remain closed without merge |
+| Current main commit | `5d474060c4b2190219a4e7940588b8f9f699a5bf` (PR #30 merge commit; PR #28 remains its first-parent baseline) |
 | Phase D merge commit | `c9f6290a1a649365c9c5608f8386003c7c9d04d2` |
 | Phase D Kernel workflow | Run `49054696097` — success; 132 unit tests passed |
 | Phase D MySQL/API workflow | Run `49054696075` — success; 58 integration tests passed; no new Alembic upgrade operations |
 | Phase D Frontend workflow | Run `49054696077` — success; React/TypeScript production build passed |
+| PR #28 post-merge Kernel | Run `49161855971` — success; 164 unit tests passed |
+| PR #28 post-merge MySQL/API | Run `49161855871` — success; 74 integration tests; migration `0006_deterministic_matching`, model/migration parity, and revision checks passed |
+| PR #28 post-merge Frontend | Run `49161855829` — success; React/TypeScript production build passed |
+| PR #30 post-merge Kernel | Run `49169232277` — success; 171 unit tests passed |
+| PR #30 post-merge MySQL/API | Run `49169232161` — success; 76 integration tests, migrations through `0006_deterministic_matching`, `alembic check`, and current revision verification passed |
+| PR #30 post-merge Frontend | Run `49169232216` — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
 | Phase A status | CLOSED on 2026-12-12 by explicit user authorization after post-merge Kernel, MySQL/API, and Frontend verification |
 | Phase D status | CLOSED on 2026-12-13 after PR #19 merge and successful post-merge verification |
@@ -40,7 +46,7 @@ PR #6 remains an experiment/proof and is not the production file-intake path. Th
 
 ### What the current evidence does and does not prove
 
-Phase D post-merge verification ran against merge commit `c9f6290a1a649365c9c5608f8386003c7c9d04d2`: 132 Kernel tests passed, 58 MySQL/API integration tests passed with no new Alembic upgrade operations, and the Frontend production build passed. These checks exercise the merged Phase D code; the current `main` head `32b89ab3...` additionally includes the merged Phase E Review & Audit, Versioned Normalization, and Evidence Inspection implementation. The earlier 116/51 counts belong to the preceding C1/C2 baseline, not the Phase D merge. The frontend workflow verifies the React/TypeScript production build; it does not establish full user-flow coverage.
+Phase D post-merge verification ran against merge commit `c9f6290a1a649365c9c5608f8386003c7c9d04d2`: 132 Kernel tests passed, 58 MySQL/API integration tests passed with no new Alembic upgrade operations, and the Frontend production build passed. These checks exercise the merged Phase D code; the current `main` head `5d474060c4b2190219a4e7940588b8f9f699a5bf` additionally includes the merged Phase E implementation, PR #28 matching contracts, and PR #30 commitment-profile execution integration. The earlier 116/51 counts belong to the preceding C1/C2 baseline, not the Phase D merge. The frontend workflow verifies the React/TypeScript production build; it does not establish full user-flow coverage.
 
 These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. PR #11's service-level storage-write-failure test is now merged and passed in the post-merge MySQL/API workflow on the current main commit.
 
@@ -89,9 +95,9 @@ The accurate description is "MySQL schema and migration integration tests passed
 | Acquisition | C1/C2 merged in PRs #17 and #18: multiple-file and structured intake, extensible URL/Sitemap adapters, bounded HTTP acquisition, per-host request ledger, per-resource provenance, and Sitemap retry/resume |
 | Extraction | Format-aware PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON adapters plus optional OCR are merged in PR #19 and passed post-merge CI |
 | Evidence workflow | Evidence Registry (PR #20), Review & Audit Trail (PR #24), and Versioned Normalization/Evidence Inspection (PR #25) are merged; profile-specific use of normalized values remains in Phase F |
-| Profile execution | Registry/envelope foundation exists; no full durable case-to-run orchestrator exists |
+| Profile execution | Commitment-profile run service, manifest/result persistence, and tenant-scoped list/detail APIs are integrated on `main` through PR #30; generic profile dispatch, exports, historical profile replay, and unified activity history remain open |
 | Audit history | Review-event and run-manifest tables exist; a general platform activity/audit service does not |
-| Frontend | React development workspace supports case creation, batch file intake, source registration, extraction queue/list/segments, evidence registration and source-verified inspection, review outcomes, and normalization history; durable profile execution, export, and full end-to-end workflow remain |
+| Frontend | React development workspace supports case creation, batch file intake, source registration, extraction queue/list/segments, evidence registration and source-verified inspection, review outcomes, and normalization history; commitment-profile execution is available through the backend API, while the complete profile workflow, exports, and end-to-end journey remain |
 | Production identity | Authentication/session and tenant-membership services are not implemented |
 | Operations | No production deployment, remote object storage, or complete operational environment exists |
 
@@ -155,7 +161,7 @@ The implementation includes the `cee-worker` command, explicit stage-handler reg
 
 **Product implementation status on main:** PR #17 and PR #18 are merged. PR #17 adds C1 multi-file/structured intake and C2 URL/Sitemap acquisition; PR #18 hardens per-host request budgets and retry/resume behavior. Post-merge workflows on main commit `089f7dbd9fbf88ccee79ebe557b4156fb152d162` passed: Kernel `49032279652` (116 tests), MySQL/API `49032279786` (51 integration tests), and Frontend `49032279770`.
 
-In-task Sitemap resume is present: completed pages are skipped, and verified Sitemap artifacts are reused on retry. Direct URL idempotency and capture deduplication are also implemented. The C2.1 observations about robots redirect scope and `_matching_job` query cost are closed by PR #23; their implementation and verification evidence is recorded below. The C checkboxes remain user-controlled and are intentionally unchanged.
+In-task Sitemap resume is present: completed pages are skipped, and verified Sitemap artifacts are reused on retry. Direct URL idempotency and capture deduplication are also implemented. The C2.1 observations about robots redirect scope and `_matching_job` query cost are closed by PR #23; their implementation and verification evidence is recorded below. Following the user's 2026-12-13 instruction to update completed work, all six Phase C checklist items are now marked complete: batch/multiple-file intake, structured CSV/XLSX/JSON registration, direct URL acquisition, Sitemap and nested Sitemap parsing, permitted discovered-page acquisition, and per-source outcomes/lineage.
 
 #### C2.1 result — intermittent concurrent worker claims (closed 2026-12-13)
 
@@ -207,11 +213,11 @@ The PDF implementation uses pdfplumber/pdfminer.six and does not include PyMuPDF
 
 To align upstream source identity with Phase E, this PR also creates a C1 file_upload source observation atomically with new local upload metadata and lazily backfills historical C1 uploads without altering original artifact bytes. Separate Phase C source observations that share one deduplicated artifact receive separate extraction identities; their provenance is not collapsed.
 
-PR #19 is merged. Following the user's explicit direction to close Phase D, the four extraction-only checklist items in section 9 are marked complete. The separate Phase E evidence, lineage, normalization, and review items remain unchecked.
+PR #19 is merged. Following the user's explicit direction to close Phase D, the four extraction-only checklist items in section 9 are marked complete. Phase E evidence, lineage, normalization, and review are tracked separately below and were delivered through PRs #20, #24, and #25.
 
 ### Phase E — Evidence, lineage, and normalization
 
-**Status: IMPLEMENTATION MERGED — Evidence Registry (PR #20), Review & Audit Trail (PR #24), and Versioned Normalization/Evidence Inspection (PR #25) are on `main`. Phase E's manual checklist remains unchanged and unchecked pending explicit closure; profile-specific use of normalized values belongs to Phase F.** The current main baseline is merge commit `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd`. PR #20 registered immutable evidence records with Phase C source and Phase D extraction lineage. PR #24 merged the review decision and append-only audit history contract. PR #25 merged source-bound versioned normalization, verified evidence inspection, and the React workspace over the same evidence identity. The existing Phase A–D foundations are reused rather than rebuilt:
+**Status: IMPLEMENTATION MERGED — Evidence Registry (PR #20), Review & Audit Trail (PR #24), and Versioned Normalization/Evidence Inspection (PR #25) are on `main`. Following the user's 2026-12-13 instruction, the four Phase E checklist items are now marked complete against the merged code, API/UI, integration tests, and provenance checks. Profile-specific use of normalized values belongs to Phase F.** The Phase E implementation baseline is merge commit `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd`; the current platform main now includes the later PR #28 merge. PR #20 registered immutable evidence records with Phase C source and Phase D extraction lineage. PR #24 merged the review decision and append-only audit history contract. PR #25 merged source-bound versioned normalization, verified evidence inspection, and the React workspace over the same evidence identity. The existing Phase A–D foundations are reused rather than rebuilt:
 
 - `artifacts`, `input_artifacts`, and immutable parent/child artifact links preserve original and derived bytes and their hashes;
 - `source_observations` preserves C1 upload, C2 acquisition, and Phase D extraction identities;
@@ -233,12 +239,49 @@ Implement Phase E in connected increments:
 
 **Versioned Normalization and Evidence Inspection — merged PR #25:** [Merged pull request](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/25), branch `feat/phase-e-versioned-normalization-v1`, implementation code/UI commit `53f179cdd071ddde53a4a374be2d33d28a0039c7`, squash merge commit `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd`. It adds migration `0005_evidence_normalizations`, `EvidenceNormalizationRow`, seven typed normalizers at version `1.0.0`, tenant-scoped POST/list APIs, deterministic identities, exact replay, immutable normalization history, the source-verified inspection endpoint, and the React evidence workspace. A client cannot submit or substitute the raw value: the service verifies the stored source and extraction artifacts with SHA-256/length checks, resolves the exact segment by its stored ID and locator, and only then normalizes that segment's actual extracted value. Records retain raw/normalized values, input/output hashes, normalizer/version, locator, transformation detail, and complete evidence provenance. Four new MySQL integration tests cover source-bound normalization, exact replay, tenant isolation, invalid type/value, refusal to normalize tampered extraction, and verified inspection lineage; ten unit tests cover normalizer contracts. Pre-merge verification on the exact PR head passed Kernel run [49067452428](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49067452428) (144 unit tests), MySQL/API run [49067452468](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49067452468) (72 integration tests; migration `0005`, model/migration parity and revision checks passed), and Frontend run [49067452429](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49067452429). Post-merge verification on `main` merge commit `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd` passed Kernel run [49141784166](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49141784166), MySQL/API run [49141784187](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49141784187) (72 integration tests and migration parity/revision checks), and Frontend run [49141784159](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49141784159).
 
-**Deferred Phase F work:** integrate normalized records into domain-specific profile signals and execution. Normalization does not automatically create or approve a domain `NormalizedSignal`, calculate a profile verdict, or mark evidence accepted. The merged React workspace does not claim a fully tested end-to-end journey through profile execution and export. Structured quantity/currency/party/event normalization is available only when the selected extracted segment itself has the declared structure; the system does not infer composite values by joining separate segments.
+**Deterministic matching contracts and execution — merged PR #28:** [Merged pull request](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/28), merge commit `a0ca92874e5e2ac65d084cee740401d5b2749317`. Adds the versioned draft/approve/revise contract lifecycle, SHA-256 approval seal, side-specific left/right source bindings across CSV/XLSX/DOCX-table/HTML-table/JSON-path extraction, exact all-keys one-to-one matching, explicit matched/unmatched/ambiguous/incomplete outcomes, tenant/case-scoped matching-run persistence, explicit `as_of`, source/extraction re-verification, and deterministic result/input hashes and replay. The academic-thesis and legal-accountant templates are illustrative mappings only. Post-merge verification on this exact `main` commit passed Kernel run [49161855971](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855971) (**164 unit tests**), MySQL/API run [49161855871](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855871) (**74 integration tests**, migration `0006_deterministic_matching`, model/migration parity and revision checks passed), and Frontend run [49161855829](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49161855829) (React/TypeScript production build passed). This is a deterministic matching vertical slice; it does not implement the separate profile-registry execution workflow, semantic/AI matching, multi-source record assembly, or the contract-builder UI.
 
-**Deferred source-matching specification:** PR #13 is closed without merge, so its `criterion-source-match` draft is not an approved contract on `main`. The preserved draft defines a five-field comparison payload, source/extraction anchor, ordered-token coverage, separate scope-term measurements, and `unicode-nfc-casefold-v1`; it explicitly labels itself pre-registration and does not authorize executable matching by itself. Before the Phase F researcher/source-matching path is implemented, revisit the draft and decide to adopt, amend, or replace it, including review of Arabic/multilingual normalization (diacritics, hamza variants, token boundaries, and case-fold behavior). This dependency is tracked in [Issue #26](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/issues/26), linked to [closed PR #13](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/13). No matching algorithm or contract has been added to `main` by the PR #25 merge.
+**Phase E → Phase F boundary:** Phase E supplies source-verified evidence, review decisions, immutable normalization records, and inspection. Normalization does not automatically create or approve a domain `NormalizedSignal`, calculate a profile verdict, or mark evidence accepted. The Phase E React workspace supports the evidence workflow but is not yet an end-to-end profile execution and export journey. Structured quantity/currency/party/event normalization is available only when the selected extracted segment itself has the declared structure; the system does not infer composite values by joining separate segments.
+
+**Deferred source-matching specification:** PR #13 is closed without merge, so its `criterion-source-match` draft is not an approved contract on `main`. The preserved draft defines a five-field comparison payload, source/extraction anchor, ordered-token coverage, separate scope-term measurements, and `unicode-nfc-casefold-v1`; it explicitly labels itself pre-registration and does not authorize executable matching by itself. Before the Phase F researcher/source-matching path is implemented, revisit the draft and decide to adopt, amend, or replace it, including review of Arabic/multilingual normalization (diacritics, hamza variants, token boundaries, and case-fold behavior). This dependency is tracked in [Issue #26](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/issues/26), linked to [closed PR #13](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/13). PR #28 subsequently added deterministic exact record matching, but it does not implement the criterion/source semantic or lexical measurement draft; Issue #26 remains a required design dependency before that researcher-specific path.
 
 The idea of an upstream source group is useful provenance metadata. Its effect on a domain judgment belongs to the selected profile; a universal max/sum rule should not be imposed on the shared platform.
 ### Phase F — Profile execution and results
+
+The following foundations were already present before PR #28 and must be reused rather than rebuilt:
+
+- **Profile registry and lifecycle — implemented.** `src/cee/platform.py` defines the shared registry, `list_profiles`, `get_profile`, and executable-profile checks. The commitment profile is marked implemented; the research profile is experimental; the historical reference profile is not executable.
+- **Profile evaluator adapters — implemented as callable functions.** `src/cee/profiles/commitment.py::assess_commitment` invokes the unchanged deterministic judge and returns an `AssessmentEnvelope`. `src/cee/profiles/research.py::assess_research_claim_source` returns the same envelope for the experimental lexical/numeric-anchor workflow. Unit tests exercise both adapters, the lifecycle boundaries, no-lookahead, and result sealing.
+- **Common result contract — implemented.** `AssessmentEnvelope` carries profile identity/version, run status, `as_of`, input/output hashes, evidence references, warnings, and limitations. Its canonical output is hash-sealed and validated.
+- **Generic manifest contract — implemented as a contract, not a connected service.** `RunInputRef` and immutable `RunManifest` record input hashes, evidence IDs, profile/ruleset versions, explicit `as_of`, software commit, and a canonical `manifest_sha256`. `tests/test_runtime_contracts.py::RunManifestTests` covers deterministic hashing and key validation.
+- **Generic run/result database schema — already migrated.** `RunManifestRow` and `AssessmentResultRow` exist in `src/cee/persistence/models.py`; `run_manifests` and `assessment_results` are created by migration `0001_initial_runtime.py`. These are schema foundations only: the current application repositories, services, and API do not write/read these generic profile-run rows.
+- **Matching-specific execution — implemented in PR #28.** The separate matching service persists `MatchingRunRow` with frozen contract identity, input/source snapshot, `as_of`, software/engine versions, result hash, and replay request. It exposes `POST .../matching-contracts/.../runs` and `GET /cases/{case_id}/matching-runs/{run_id}`; the GET path verifies stored result and run identity. The integration test replays the same request and cutoff and confirms the same run ID and result hash. This is a completed matching-run path, not the generic profile-registry run service.
+**Phase F commitment-run integration — merged PR #30:** [Merged pull request](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/30), reconciliation branch `feat/phase-f-normalized-signals-commitment-run-reconciled-v1`, exact reconciled head `ab39dfe1c49c41466973b0dc6fb02952d19be25f`, and merge commit `5d474060c4b2190219a4e7940588b8f9f699a5bf`. The two-parent reconciliation preserves current `main` `a0ca92874e5e2ac65d084cee740401d5b2749317` together with the existing implementation history from `feat/phase-f-normalized-signals-commitment-run-v1` (original head `7a4a79a14d6915a9548a90c657f180a289057482`). The original feature branch remains preserved; its implementation was integrated rather than rebuilt.
+
+The branch contains a real **commitment-profile vertical slice**:
+- `src/cee/profiles/commitment_bindings.py` maps only versioned `cee.event` normalizations into typed `NormalizedSignal` records, preserves evidence/review references, and rejects future events through a no-lookahead check.
+- `src/cee/profiles/execution.py::CommitmentProfileRunService` loads tenant/case evidence and selected normalizations; re-inspects source/extraction artifacts; verifies raw/normalized hashes and locators; requires the frozen C0 statement to match the exact source-located text; constructs evidence/signals; and invokes the existing commitment evaluator.
+- `src/cee/runtime/repository.py::ProfileRunRepository` persists manifest/result atomically and provides tenant/case-scoped list/get; get verifies manifest, profile-input, and result hashes.
+- `src/cee/profiles/routes.py` provides `POST /cases/{case_id}/runs`, `GET /cases/{case_id}/runs`, and `GET /cases/{case_id}/runs/{run_id}`; FastAPI composition wires the service.
+- `test_verified_event_normalization_runs_commitment_profile_and_persists_result` exercises source-backed commitment, extraction, evidence review, event normalization, signal binding, assessment, persistence, list, and detail. A second integration test checks cross-tenant isolation. `tests/test_commitment_bindings.py` covers accepted/pending evidence, unsupported event types, and no-lookahead.
+
+**PR #30 exact-head verification:** Kernel run [49168985537](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49168985537) passed **171 unit tests**, archive checks, compilation, and commitment/research example execution on exact reconciled head `ab39dfe1c49c41466973b0dc6fb02952d19be25f`. MySQL/API run [49168985536](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49168985536) passed **76 integration tests**, applied migrations through `0006_deterministic_matching`, reported no new upgrade operations with `alembic check`, and verified the current revision. Post-merge verification on `main` commit `5d474060c4b2190219a4e7940588b8f9f699a5bf` passed Kernel [49169232277](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49169232277), MySQL/API [49169232161](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49169232161) (76 integration tests and migration parity/revision checks), and Frontend [49169232216](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49169232216).
+
+**Stored CI history and replay evidence — branch attribution matters:**
+- **Phase C2:** [MySQL run 49031940459](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49031940459), branch `fix/c2-acquisition-scope-v1`, SHA `5e2b4c2e53ced1e7545c17383e9ba9d0cfc62ebd`: first MySQL attempt failed; second attempt succeeded.
+- **Phase D:** [MySQL run 49050954237](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49050954237), branch `feat/phase-d-format-aware-extraction-v1`, SHA `a1efeb1a2ddeadf22e929a66ce724fcfae1877d1`: first MySQL attempt failed; second attempt succeeded.
+- **Phase E Evidence Registry:** [MySQL run 49056423344](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49056423344), branch `feat/phase-e-evidence-registry-v1`, SHA `e474ffc62e3bc38ee4a65143647851da86cd67a0`: first MySQL attempt failed; second attempt succeeded.
+- **PR #28 matching engine:** 14 saved Actions run records across seven branch commit heads (seven successes and seven failures during iteration). The final exact PR head `ebf32ac205cdf18587be1a9be7d241ef6cbc5c0f` passed Kernel run [49160675138](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49160675138) (164 tests) and MySQL/API run [49160675140](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/actions/runs/49160675140) (74 integration tests). The MySQL run includes `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay`, which repeats the request at the same `as_of` and verifies the same run ID and result hash.
+
+These failures, successes, retries, and replay checks are preserved evidence, but belong to the named C2, D, E, and PR #28 refs. PR #30's exact-head and post-merge checks are linked separately above. Do not transfer one branch's CI evidence to another.
+
+**Repository-wide Actions evidence:** aggregate workflow totals are intentionally not recorded because the Actions history changes as new runs and retries are created. The three explicit C2, D, and E MySQL reruns are linked above by their exact run IDs; each first attempt failed and its second attempt succeeded. PR #30's exact reconciled-head and post-merge runs are recorded separately above.
+
+**Replay distinctions:** (1) CI rerun repeats a failed workflow/job; (2) PR #28's matching idempotent replay repeats the same matching request and `as_of`, returning the same matching `run_id` and result hash; (3) the Phase F branch's GET list/detail endpoints retrieve previously persisted profile-run records, but it does not yet rerun a prior profile assessment from its stored manifest.
+
+**Current `main` state after PR #30:** the commitment-specific `ProfileRunRepository`, `CommitmentProfileRunService`, normalization-to-signal binding, and POST/list/detail routes are connected to the existing `run_manifests` / `assessment_results` tables and verified on `main`. Do not recreate this work. Remaining platform-level gaps are generic registry dispatch beyond Commitment, profile-level exports, historical profile-run replay from a stored manifest, and a unified activity timeline.
+
+After that branch is integrated, remaining platform-level gaps are: generic profile-registry dispatch beyond the commitment-only implementation; human-readable and machine-readable exports; re-execution of a historical profile run from its stored manifest; and a unified activity timeline. The current branch runs profile assessment synchronously in the HTTP request. That is an implementation characteristic, not an extra acceptance condition in the existing Phase F plan. Matching-run replay remains specific to the matching engine; the commitment-run branch has list/detail retrieval but no historical profile-run replay.
 
 Connect the completed evidence flow to the existing profile registry:
 
@@ -321,7 +364,7 @@ Existing kernel regression tests continue throughout. This sequence defers broad
 
 ## 9. Execution checklist
 
-Phase A's nine acceptance items and Phase B's four worker items are checked. Phase D's four extraction items were checked on 2026-12-13 after the user's explicit direction and successful post-merge CI. C1/C2 boxes are left as previously recorded; Phase E and later work remain unchecked until their own implementation evidence and explicit authorization.
+Phase A's nine acceptance items, Phase B's four worker items, and Phase D's four extraction items are checked. Following the user's 2026-12-13 instruction to update completed implementation work, all six Phase C input/acquisition items and all four Phase E evidence/lineage/normalization/inspection items are also checked against merged product code and verification evidence. Phase F still has open end-to-end profile-run, export, generic replay, and unified activity-history acceptance rows; its delivered foundation sub-items are recorded in the detailed Phase F checklist. Phase G operations and post-platform governance/experiments remain unchecked.
 
 ### A. First real file
 
@@ -344,12 +387,12 @@ Phase A's nine acceptance items and Phase B's four worker items are checked. Pha
 
 ### C. Inputs and acquisition
 
-- [ ] Multiple-file upload.
-- [ ] CSV, XLSX, and JSON structured input registration.
-- [ ] Direct URL acquisition.
-- [ ] Sitemap discovery and nested Sitemap parsing.
-- [ ] Automated Sitemap-based page acquisition.
-- [ ] Per-source acquisition outcomes and lineage.
+- [x] Multiple-file upload.
+- [x] CSV, XLSX, and JSON structured input registration.
+- [x] Direct URL acquisition.
+- [x] Sitemap discovery and nested Sitemap parsing.
+- [x] Automated Sitemap-based page acquisition.
+- [x] Per-source acquisition outcomes and lineage.
 
 ### D. Extraction
 
@@ -360,20 +403,45 @@ Phase A's nine acceptance items and Phase B's four worker items are checked. Pha
 
 ### E. Evidence, lineage, and normalization
 
-- [ ] Evidence registry and source lineage.
-- [ ] Duplicate handling that preserves provenance.
-- [ ] Normalization of common typed values.
-- [ ] Evidence inspection and review-result screens.
+- [x] Evidence registry and source lineage.
+- [x] Duplicate handling that preserves provenance.
+- [x] Normalization of common typed values.
+- [x] Evidence inspection and review-result screens.
 
 ### F. Profiles, reports, and history
 
-- [ ] Durable profile execution service.
-- [ ] Run manifest and result persistence.
-- [ ] Result and exception inspection.
-- [ ] Human-readable and machine-readable export.
-- [ ] Historical run replay.
-- [ ] General platform activity history.
+Phase F remains partly implemented. PR #30 has integrated and verified the commitment-only durable run slice on `main`. The high-level acceptance rows remain open where generic profile dispatch, exports, historical profile replay, or unified activity history are still missing; the sub-items below record the integrated work separately.
 
+- [ ] Durable profile execution service — overall acceptance remains open.
+  - [x] Shared profile registry with implemented / experimental / reference-only lifecycle (`main`).
+  - [x] Callable commitment and research profile evaluators with a common sealed `AssessmentEnvelope` (`main`).
+  - [x] Commitment-specific orchestration, evidence/normalization-to-signal binding, assessment invocation, and run persistence/list/detail API are integrated on `main` through PR #30; exact-head Kernel/MySQL and post-merge Kernel/MySQL/Frontend checks passed (the service currently executes synchronously through HTTP).
+  - [ ] Generic registry-to-evaluator dispatch beyond `commitment.quantity_threshold/0.1`.
+
+- [x] Run manifest and result persistence — commitment-profile manifest/result persistence is integrated on `main` through PR #30; generic profile dispatch remains covered under the durable execution item above.
+  - [x] Immutable `RunInputRef` / `RunManifest` contract and canonical manifest hash (`main`).
+  - [x] Generic `run_manifests` and `assessment_results` tables in migration `0001_initial_runtime` (`main`).
+  - [x] Separate matching-run persistence with input/source snapshot, result hash, and replay request (PR #28, `main`).
+  - [x] Commitment `ProfileRunRepository` atomic manifest/result write, list, and get implementation is integrated on `main` through PR #30.
+  - [x] Reconcile, CI-verify, and integrate the commitment profile-run repository/service into current `main`; exact-head and post-merge CI references are recorded in section 6.
+
+- [ ] Result and exception inspection — partial implementation exists.
+  - [x] Hash-sealed `AssessmentEnvelope` carries run status, evidence IDs, warnings, limitations, and output hash (`main`).
+  - [x] Matching-run GET API verifies stored result/run identity (PR #28, `main`).
+  - [x] Commitment profile-run list/detail endpoints and persisted digest checks are integrated on `main` through PR #30.
+  - [ ] Generic profile result/exception inspection and source drill-down on current `main`.
+
+- [ ] Human-readable and machine-readable export.
+  - [ ] Human-readable report generation/export.
+  - [ ] Machine-readable profile result and evidence-reference bundle export.
+
+- [ ] Historical run replay — matching-specific idempotent replay is implemented; generic profile replay remains open.
+  - [x] Matching run repeats the same request and `as_of` to the same run ID/result hash; verified by `test_csv_source_to_frozen_contract_to_deterministic_match_and_replay` (PR #28).
+  - [ ] Re-executable profile run from its stored manifest and frozen input/evidence references. The Phase F branch currently generates a fresh UUID on each execution and has no manifest-replay endpoint.
+
+- [ ] General platform activity history — current records are resource-specific, not one platform-wide activity stream.
+  - [x] Append-only evidence review events and separate source-observation / job histories (`main`).
+  - [ ] Unified case activity timeline covering intake, acquisition, extraction, evidence, normalization, review, profile runs, and exports.
 ### G. Frontend and operations
 
 - [ ] Complete React user workflow connected to the API.
@@ -393,6 +461,11 @@ Phase A's nine acceptance items and Phase B's four worker items are checked. Pha
 
 ## 10. Immediate next implementation task
 
-**Phases A, B, and D are closed. C1/C2 (PRs #17 and #18), Phase D (PR #19), Evidence Registry (PR #20), Review & Audit Trail (PR #24), and Versioned Normalization/Evidence Inspection (PR #25) are merged.** Phase E deliverables are on `main`; its manual checklist items remain unchanged and have not been administratively closed.
+**Verified main baseline:** `5d474060c4b2190219a4e7940588b8f9f699a5bf`. Phases A, B, and D remain closed. Phase C's six input/acquisition checklist items and Phase E's four evidence/lineage/normalization/inspection checklist items remain complete based on their merged implementations and recorded tests. PR #28 is merged and adds the deterministic matching-contract vertical slice; PR #30 is merged and integrates the existing commitment-profile run service. Their verification evidence is recorded above. PR #29 remains open as this documentation reconciliation.
 
-Post-merge Phase D verification passed: Kernel run `49054696097` (132 tests), MySQL/API run `49054696075` (58 integration tests; no new migration operations), and Frontend run `49054696077` (production build). PR #20 merged the Evidence Registry at `d6b0e8b687a8cda320cf6256b96605eeafa63ef7`; its final PR head passed Kernel run `49056423342` and MySQL/API run `49056423344` (62 integration tests, no new upgrade operations). PR #24 merged Review & Audit Trail at `5f270318b4dfe8fba37a3324f9a0eb6dda4ba912`; its post-merge Kernel, MySQL/API, and Frontend runs `49064217473`, `49064217466`, and `49064217516` all passed. PR #25 merged source-bound versioned normalization, migration `0005_evidence_normalizations`, the verified evidence-inspection endpoint, and the React inspection/review workspace at `32b89ab3f76ee0ee1bcc86298a87018e6502d1bd`. Post-merge verification on that exact main commit passed Kernel run `49141784166` (144 unit tests), MySQL/API run `49141784187` (72 integration tests; migration/model parity and revision checks passed), and Frontend run `49141784159` (React/TypeScript production build). The Phase E UI supports input → extraction → segment → evidence registration → source-verified inspection → review/history → normalization/history; a full profile-run/export journey is not claimed. The worker-claim, robots-redirect-scope, and `_matching_job` query-cost C2.1 items are closed by PRs #22 and #23. PR #23's MySQL run `49059613652` passed 63 integration tests with no new migration operations; Kernel run `49059613668` passed 134 tests. PRs #6, #13, and #16 remain closed without merge; their branches/diffs are preserved for historical reference. Issue #26 tracks the Phase F revisit of PR #13's unmerged criterion/source matching draft. No open PRs remain. The existing modular-monolith architecture remains in place.
+**Next implementation task from the existing Phase F checklist:** implement generic registry-to-evaluator dispatch beyond `commitment.quantity_threshold/0.1`. The commitment-specific service is already integrated and verified through PR #30; do not rebuild or reopen it. Preserve the existing synchronous HTTP implementation mode unless a demonstrated requirement calls for a change.
+
+After generic dispatch, continue the remaining Phase F checklist items in their recorded scope: human/machine profile exports, historical profile-run replay from the stored manifest, and unified activity history. The matching engine's idempotent replay from PR #28 is separate and already tested. Issue #26 remains a dependency only for the separate researcher/source-matching path, not for generic profile dispatch or other Phase F work.
+**Researcher/source-matching dependency:** before implementing that specific researcher path, return to open Issue #26 and the unmerged PR #13 draft, decide whether to adopt, amend, or replace it, and review Arabic/multilingual tokenization and normalization. This is a dependency for that path, not a new global gate for unrelated Phase F profile execution.
+
+The worker-claim, robots-redirect-scope, and `_matching_job` query-cost C2.1 items are closed by PRs #22 and #23. PR #23's MySQL run `49059613652` passed 63 integration tests with no new migration operations; Kernel run `49059613668` passed 134 tests. PRs #6, #13, and #16 remain closed without merge; Issue #26 remains open as the recorded researcher/source-matching dependency. The existing modular-monolith architecture remains in place.
