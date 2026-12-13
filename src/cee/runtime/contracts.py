@@ -460,6 +460,56 @@ class RunInputRef:
 
 
 @dataclass(frozen=True)
+class RunEvidenceRef:
+    input_id: str
+    evidence_id: str
+    source_id: str
+    source_artifact_id: str
+    source_artifact_sha256: str
+    extraction_artifact_id: str
+    extraction_artifact_sha256: str
+    normalization_ids: tuple[str, ...] = ()
+    review_decision_id: str | None = None
+    review_state: str = "pending"
+
+    def __post_init__(self) -> None:
+        for name in (
+            "input_id", "evidence_id", "source_id", "source_artifact_id",
+            "extraction_artifact_id", "review_state",
+        ):
+            _require_text(getattr(self, name), f"run_evidence.{name}")
+        for name in ("source_artifact_sha256", "extraction_artifact_sha256"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+                raise RuntimeContractError(f"run_evidence.{name} must be lowercase SHA-256")
+        if not isinstance(self.normalization_ids, (tuple, list)):
+            raise RuntimeContractError("run_evidence.normalization_ids must be a sequence")
+        normalization_ids = tuple(sorted(
+            _require_text(value, "run_evidence.normalization_id")
+            for value in self.normalization_ids
+        ))
+        if len(normalization_ids) != len(set(normalization_ids)):
+            raise RuntimeContractError("run_evidence.normalization_ids cannot contain duplicates")
+        object.__setattr__(self, "normalization_ids", normalization_ids)
+        if self.review_decision_id is not None:
+            _require_text(self.review_decision_id, "run_evidence.review_decision_id")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "input_id": self.input_id,
+            "evidence_id": self.evidence_id,
+            "source_id": self.source_id,
+            "source_artifact_id": self.source_artifact_id,
+            "source_artifact_sha256": self.source_artifact_sha256,
+            "extraction_artifact_id": self.extraction_artifact_id,
+            "extraction_artifact_sha256": self.extraction_artifact_sha256,
+            "normalization_ids": list(self.normalization_ids),
+            "review_decision_id": self.review_decision_id,
+            "review_state": self.review_state,
+        }
+
+
+@dataclass(frozen=True)
 class RunManifest:
     run_id: str
     case_id: str
@@ -470,6 +520,8 @@ class RunManifest:
     software_commit_sha: str
     created_at: datetime | str
     inputs: tuple[RunInputRef, ...]
+    evidence_refs: tuple[RunEvidenceRef, ...] = ()
+    profile_input_sha256: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -495,6 +547,21 @@ class RunManifest:
         if len(input_ids) != len(set(input_ids)):
             raise RuntimeContractError("run.inputs cannot contain duplicate input_id values")
         object.__setattr__(self, "inputs", inputs)
+        if not isinstance(self.evidence_refs, (tuple, list)):
+            raise RuntimeContractError("run.evidence_refs must be a sequence of RunEvidenceRef records")
+        raw_refs = tuple(self.evidence_refs)
+        if any(not isinstance(item, RunEvidenceRef) for item in raw_refs):
+            raise RuntimeContractError("run.evidence_refs must contain RunEvidenceRef records")
+        evidence_refs = tuple(sorted(raw_refs, key=lambda item: item.evidence_id))
+        evidence_ids = [item.evidence_id for item in evidence_refs]
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise RuntimeContractError("run.evidence_refs cannot contain duplicate evidence IDs")
+        object.__setattr__(self, "evidence_refs", evidence_refs)
+        if self.profile_input_sha256 is not None and (
+            not isinstance(self.profile_input_sha256, str)
+            or re.fullmatch(r"[0-9a-f]{64}", self.profile_input_sha256) is None
+        ):
+            raise RuntimeContractError("run.profile_input_sha256 must be lowercase SHA-256")
 
     def payload(self) -> dict[str, object]:
         return {
@@ -507,6 +574,8 @@ class RunManifest:
             "software_commit_sha": self.software_commit_sha,
             "created_at": format_timestamp(self.created_at),
             "inputs": [item.to_dict() for item in self.inputs],
+            "evidence_refs": [item.to_dict() for item in self.evidence_refs],
+            "profile_input_sha256": self.profile_input_sha256,
         }
 
     @property

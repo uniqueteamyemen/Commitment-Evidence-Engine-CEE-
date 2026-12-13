@@ -656,7 +656,8 @@ def _json_path(parent: str, key: str | int) -> str:
 
 class JSONExtractor:
     extractor_id = "json-structure"
-    version = "1.0.0"
+    # 1.1.0 appends object segments after existing leaves to preserve leaf IDs.
+    version = "1.1.0"
     runtime_dependencies = ()
 
     def matches(self, data, filename, media_type):
@@ -684,6 +685,7 @@ class JSONExtractor:
 
         stack = [("$", document, 0)]
         leaf_count = 0
+        object_segments: list[tuple[str, dict[str, Any]]] = []
         max_depth = int(options.get("max_json_depth", 256))
         while stack:
             path, value, depth = stack.pop()
@@ -696,6 +698,7 @@ class JSONExtractor:
                 if not value:
                     collector.add("json_container", {}, {"json_path": path}, {"container_type": "object"})
                 else:
+                    object_segments.append((path, value))
                     for key in reversed(list(value.keys())):
                         stack.append((_json_path(path, key), value[key], depth + 1))
             elif isinstance(value, list):
@@ -714,6 +717,17 @@ class JSONExtractor:
                 leaf_count += 1
             if collector.truncated:
                 break
+        # Append after leaf traversal so existing scalar segment IDs remain stable.
+        if not collector.truncated:
+            for path, value in object_segments:
+                collector.add(
+                    "json_object",
+                    _safe_value(value),
+                    {"json_path": path},
+                    {"container_type": "object", "child_count": len(value)},
+                )
+                if collector.truncated:
+                    break
         warnings = ()
         if detected:
             warnings = ({"code": "TEXT_ENCODING_DETECTED", "encoding": encoding},)

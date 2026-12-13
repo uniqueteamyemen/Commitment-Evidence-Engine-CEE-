@@ -255,6 +255,25 @@ class ExtractionAdapterTests(unittest.TestCase):
         quantity = next(item for item in result.segments if item.value == 500)
         self.assertEqual(quantity.locator["json_path"], '$["contract"]["quantity"]')
         self.assertEqual(quantity.locator_type, "json_path")
+
+        # Structured object segments are appended after the existing leaf sequence.
+        leaf_ids = [
+            item.segment_id for item in result.segments
+            if item.kind == "json_value"
+        ]
+        structured = next(
+            item for item in result.segments
+            if item.kind == "json_object"
+            and item.locator["json_path"] == '$["contract"]'
+        )
+        self.assertEqual(structured.value, {"quantity": 500, "unit": "kg"})
+        self.assertEqual(structured.locator_type, "json_path")
+        self.assertGreater(
+            int(structured.segment_id.rsplit("-", 1)[1]),
+            max(int(item.rsplit("-", 1)[1]) for item in leaf_ids),
+        )
+        self.assertEqual(result.extractor_version.split(";")[0], "adapter/1.1.0")
+
         malformed = extract(b'{"x":1,"x":2}', "bad.json", "application/json")
         self.assertEqual(malformed.status, ExtractionStatus.UNREADABLE)
         self.assertEqual(malformed.failure_code, "JSON_PARSE_ERROR")
