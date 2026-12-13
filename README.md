@@ -1,6 +1,6 @@
 # Commitment Evidence Engine
 
-**Status:** v0.2 development platform: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/input API, local artifact storage, MySQL artifact metadata, verified original-file retrieval, and the durable MySQL-backed worker. Phase C1 adds multi-file local intake and structured registration; Phase C2 adds extensible URL/Sitemap source registration, bounded HTTP acquisition, nested Sitemap discovery, and per-resource provenance through the durable worker. Format extraction, evidence review, full profile execution, and production identity remain under construction.  
+**Status:** v0.2 development platform: deterministic commitment kernel, experimental multi-profile contracts, FastAPI case/input API, local artifact storage, MySQL artifact metadata, verified original-file retrieval, and the MySQL-backed worker. Phase C1/C2 provide multi-file intake, structured inputs, extensible URL/Sitemap acquisition, bounded HTTP requests, nested Sitemap discovery, source-level provenance, and retry/resume behavior. Phase D provides source-located extraction for PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON, with optional provenance-aware OCR and parser-runtime fingerprints. Evidence review/admission, normalization, full profile execution, production identity, and production deployment remain under construction.  
 **Working name:** Commitment Evidence Engine (CEE)
 
 CEE is a deterministic evidence and assessment platform. It helps professionals and organizations reconcile claims with the records and evidence that support them, identify discrepancies and missing support, and preserve the source and calculation behind each result.
@@ -53,7 +53,43 @@ For Sitemap sources, a domain-root URL discovers declared Sitemap locations from
 
 The acquisition client resolves hosts before connecting, rejects non-public IP destinations, pins the validated address for the connection, revalidates every redirect, enforces configured byte and traversal limits, and does not use ambient HTTP proxies. Domain scope, page/Sitemap counts, nesting depth, robots handling, and per-resource byte limits are provided as source options subject to server-configured ceilings. Failed or blocked resources remain visible as observations; a failed source is not silently replaced with another source.
 
-Fetched bytes are stored unchanged with SHA-256, source URI, redirect metadata, and parent-artifact lineage. This phase does not extract HTML, PDF, DOCX, or structured content; extraction and locator generation remain a separate platform increment.
+Fetched bytes are stored unchanged with SHA-256, source URI, redirect metadata, and parent-artifact lineage. Acquisition and extraction remain separate stages: C2 preserves the captured bytes; Phase D reads a verified source artifact and writes a separately hashed, source-located extraction result.
+
+## Source-located extraction (Phase D)
+
+Phase D runs format-aware extraction as a durable worker stage over each original/acquired source observation. The original artifact remains unchanged. The extraction result is stored as a separately hashed child artifact whose parent points to the original source artifact.
+
+Built-in adapters cover PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON, plus optional Tesseract OCR. Every segment has an explicit locator_type and locator. OCR output is separately labeled with text_provenance=ocr and per-page/frame confidence diagnostics; the confidence value is an engine diagnostic, not a calibrated probability.
+
+Every result records:
+- extraction_id: identity of this extraction result;
+- source_id: Phase C upload/acquisition observation that identifies where the source came from;
+- source artifact ID and SHA-256;
+- extractor code version, composite extractor_version, and actual parser/runtime dependency versions.
+
+Two Phase C source observations that resolve to identical bytes retain separate source IDs and extraction identities. Local file uploads create file_upload source observations in the same database transaction as the artifact/input link. Historical uploads receive a deterministic source-observation backfill when first queued for extraction.
+
+- POST /cases/{case_id}/inputs/{input_id}/extractions — enqueue jobs.
+- GET /cases/{case_id}/inputs/{input_id}/extractions — inspect outcomes, Phase C source_id, extraction_id, parser versions, and artifact lineage.
+- GET /cases/{case_id}/artifacts/{artifact_id}/content — retrieve the verified result package.
+
+Install the backend parsers with:
+
+~~~bash
+python -m pip install -e ".[backend,extraction]"
+~~~
+
+For OCR, install:
+
+~~~bash
+python -m pip install -e ".[backend,extraction,ocr]"
+~~~
+
+The Tesseract executable and language data must also be installed on the worker host. The actual engine version is saved in each OCR result.
+
+See [Phase D Extraction Implementation](docs/PHASE_D_EXTRACTION_IMPLEMENTATION.md) for the result contract and runtime behavior, and [Extraction Dependency and License Review](docs/EXTRACTION_DEPENDENCY_LICENSES.md) for the parser/OCR license review. The current PDF path uses pdfplumber and pdfminer.six, not PyMuPDF. A complete SBOM/license scan from the exact release image remains a commercial-release task.
+
+Extraction does not normalize values, admit/review evidence, approve relationships, adjudicate claims, or execute a profile; those remain later platform stages.
 
 ## Core records
 

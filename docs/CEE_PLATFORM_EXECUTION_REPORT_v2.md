@@ -1,8 +1,8 @@
 # CEE Platform Execution Report v2
 
-**Updated:** 2026-12-12  
+**Updated:** 2026-12-13  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified current main commit:** 789c67db9015a2bb1dc28a511c1ce310e024c03c  
+**Verified current main commit:** 089f7dbd9fbf88ccee79ebe557b4156fb152d162  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -22,15 +22,15 @@ Every task box in this report is intentionally empty. The user may mark an item 
 
 ## 2. Verified repository baseline
 
-The current baseline was checked against GitHub at `main` commit `789c67db9015a2bb1dc28a511c1ce310e024c03c`.
+The current baseline was checked against GitHub at `main` commit `089f7dbd9fbf88ccee79ebe557b4156fb152d162`.
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PRs #7 and #9–#11 merged; PR #6 remains open as a draft experiment only |
-| Main commit | `789c67db9015a2bb1dc28a511c1ce310e024c03c` |
-| Kernel workflow | Run 48924527540 — success; 100 tests passed |
-| MySQL/API integration workflow | Run 48924527469 — success; 20 integration tests passed; Alembic check passed |
-| Frontend workflow | Run 48924527470 — success; React/TypeScript production build passed |
+| Pull requests | PRs #17 and #18 merged; PR #19 open for Phase D; PRs #13, #16, and #6 also remain open |
+| Main commit | `089f7dbd9fbf88ccee79ebe557b4156fb152d162` |
+| Kernel workflow | Run `49032279652` — success; 116 tests passed |
+| MySQL/API integration workflow | Run `49032279786` — success; 51 integration tests passed; Alembic check passed |
+| Frontend workflow | Run `49032279770` — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
 | Phase A status | CLOSED on 2026-12-12 by explicit user authorization after post-merge Kernel, MySQL/API, and Frontend verification |
 
@@ -38,7 +38,7 @@ PR #6 remains an experiment/proof and is not the production file-intake path. Th
 
 ### What the current evidence does and does not prove
 
-The 100 unit tests verify the kernel, schema, profile behavior, runtime contracts, and local storage adapter. The 20 MySQL/API integration tests on the current main commit exercise the file-intake product path, including repository/service/store boundaries, exact-byte upload/download, deduplication, idempotency, tenant-scoped API behavior, storage-write failure, real MySQL commit failure, application process restart, and hard-process-exit orphan recovery. The frontend workflow verifies a production build of the minimal case/file upload interface.
+The 116 unit tests on the current main commit verify the kernel, profiles, runtime contracts, acquisition utilities, and related regressions. The 51 MySQL/API integration tests exercise the persisted platform paths, including file intake, durable worker behavior, bounded source acquisition, source observations, retries, Sitemap resume, and MySQL migration consistency. PRs #17 and #18 added the C1/C2 intake and acquisition path. The frontend workflow continues to verify the React/TypeScript production build; it does not establish full user-flow coverage.
 
 These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. PR #11's service-level storage-write-failure test is now merged and passed in the post-merge MySQL/API workflow on the current main commit.
 
@@ -83,9 +83,9 @@ The accurate description is "MySQL schema and migration integration tests passed
 | Artifact application layers | Store, MySQL repository, and intake service implemented as separate product modules |
 | File-intake safeguards | SHA-256/length verification, tenant/case scoping, case-level digest deduplication, idempotency, write/commit compensation, and orphan reconciliation implemented and integration-tested |
 | API | FastAPI case and file-intake surface implemented; request identity is injected through a trusted context |
-| Worker | Database-backed worker implemented: `cee-worker` CLI, explicit handler registry, atomic MySQL claims, lease fencing/renewal, progress, checkpoints, retry/recovery, cancellation, and failure reporting; PRs #12 and #14 merged |
-| Acquisition | Input contracts exist; URL acquisition and Sitemap discovery/crawling are not implemented |
-| Extraction | PDF, DOCX, XLSX, CSV, HTML, TXT, JSON extraction adapters are not implemented |
+| Worker | Database-backed worker implemented: `cee-worker` CLI, explicit handler registry, atomic MySQL claims, lease fencing/renewal, progress, checkpoints, retry/recovery, cancellation, and failure reporting; PRs #12 and #14 merged. Acquisition handler is on main; extraction handler is proposed in PR #19 |
+| Acquisition | C1/C2 merged in PRs #17 and #18: multiple-file and structured intake, extensible URL/Sitemap adapters, bounded HTTP acquisition, per-host request ledger, per-resource provenance, and Sitemap retry/resume |
+| Extraction | Format-aware PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON adapters plus optional OCR are proposed in PR #19; not yet merged or accepted |
 | Evidence workflow | No complete extraction-to-evidence registration and review service exists |
 | Profile execution | Registry/envelope foundation exists; no full durable case-to-run orchestrator exists |
 | Audit history | Review-event and run-manifest tables exist; a general platform activity/audit service does not |
@@ -147,9 +147,13 @@ The implementation includes the `cee-worker` command, explicit stage-handler reg
 
 **Acceptance:** all four Phase B worker checklist items below are satisfied by merged product code and the cited tests.
 
-**Boundaries:** execution is at-least-once across external side effects, not exactly-once. Handlers must pass the stable idempotency key to downstream systems that support it. Cancellation is cooperative for running handlers. CPU-bound handlers may limit thread-based lease renewal through Python's GIL; isolate CPU-bound extraction work or validate lease margins before enabling such handlers. No acquisition, PDF, DOCX, or other source-format handler is included in Phase B; those belong to later phases. The CLI requires an explicit `CEE_JOB_HANDLERS_MODULE` registration module and does not install implicit handlers. No separate queue broker was introduced.
+**Boundaries:** execution is at-least-once across external side effects, not exactly-once. Handlers must pass the stable idempotency key to downstream systems that support it. Cancellation is cooperative for running handlers. CPU-bound handlers may limit thread-based lease renewal through Python's GIL; isolate CPU-bound extraction work or validate lease margins before enabling such handlers. Phase B introduced the worker framework; source acquisition is registered in Phase C, and extraction-stage handling is proposed in Phase D. The CLI requires an explicit `CEE_JOB_HANDLERS_MODULE` registration module and does not install implicit handlers. No separate queue broker was introduced.
 
 ### Phase C — Full input and source acquisition
+
+**Product implementation status on main:** PR #17 and PR #18 are merged. PR #17 adds C1 multi-file/structured intake and C2 URL/Sitemap acquisition; PR #18 hardens per-host request budgets and retry/resume behavior. Post-merge workflows on main commit `089f7dbd9fbf88ccee79ebe557b4156fb152d162` passed: Kernel `49032279652` (116 tests), MySQL/API `49032279786` (51 integration tests), and Frontend `49032279770`.
+
+In-task Sitemap resume is present: completed pages are skipped, and verified Sitemap artifacts are reused on retry. Direct URL idempotency and capture deduplication are also implemented. Keep the user's C2.1 observations about robots behavior on redirect targets and `_matching_job` query optimization in the backlog; neither blocks Phase D. The C checkboxes below remain user-controlled and are intentionally unchanged.
 
 Expand intake to the complete platform input surface:
 
@@ -165,17 +169,26 @@ Sitemap acquisition is a core platform capability, not a special domain profile.
 
 ### Phase D — Extraction
 
-Add format-specific extractors, each returning content with a locator back to its original source:
+**Implementation status:** implemented in open PR #19 (`feat/phase-d-format-aware-extraction-v1`), not yet merged. Final consolidated product-code tree commit `5fb4489d976b8215c3103c9a35aa179e53d31ae3` passed Kernel run `49052549855` (132 unit tests) and MySQL/API run `49052549852` (58 integration tests); Alembic reported no new upgrade operations. The MySQL suite includes hard-process-exit recovery, legacy C1 source-observation backfill, deduplicated-source lineage, and extraction runtime verification. The result contract uses explicit locator_type, native/OCR text provenance, decimal-safe canonical values, source_id/extraction_id separation, and a composite extractor_version with parser/runtime versions.
 
-- PDF: page-level text and available table regions;
-- DOCX: paragraphs, headings, and tables;
-- XLSX: workbook, sheet, cell/range, formula/value data;
-- CSV: rows, columns, encoding, and delimiter;
-- HTML: page title, headings, text, tables, links, and source locator;
-- TXT and JSON: stable character positions or JSON paths;
-- OCR as an additional adapter where required, labeled as OCR-derived.
+The implementation reuses the existing `JobStage.EXTRACTION`, worker, artifact store, and MySQL tables. It stores canonical extraction results as child artifacts and records source-observation lineage. It now supplies the Phase E anchor components separately: upstream Phase C `source_id`, deterministic `extraction_id`, composite `extractor_version` with actual parser/runtime versions, explicit `locator_type`, and locator value.
 
-The extractor should preserve the distinction between no content, unreadable content, unsupported format, partial extraction, and an actual acquisition failure.
+Built-in adapters cover all planned formats:
+- PDF: page-level text and table regions with bounding boxes;
+- DOCX: paragraphs, headings, and table cells;
+- XLSX: workbook/sheet/cell, formula text, and cached values;
+- CSV: ordered rows, columns, encoding, delimiter, and physical line spans;
+- HTML: title, headings, text, tables, links, canonical URL, and selectors against the original DOM;
+- TXT and JSON: line/character offsets and JSONPath;
+- optional OCR for image/scanned-page sources, with separate OCR provenance, per-page/frame Tesseract confidence diagnostics, and engine version.
+
+The common result contract is extensible: new adapter kinds must supply a locator_type, and declare parser dependencies so the result can fingerprint the runtime. No change is made to C0 judgment semantics, normalization, evidence admission/review, or profile execution.
+
+The PDF implementation uses pdfplumber/pdfminer.six and does not include PyMuPDF. The branch includes a focused parser/OCR license review; an exact release-image SBOM and license scan remain required before commercial distribution.
+
+To align upstream source identity with Phase E, this PR also creates a C1 file_upload source observation atomically with new local upload metadata and lazily backfills historical C1 uploads without altering original artifact bytes. Separate Phase C source observations that share one deduplicated artifact receive separate extraction identities; their provenance is not collapsed.
+
+PR #19 remains open and unmerged. The report's manually controlled checklist boxes remain unchanged.
 
 ### Phase E — Evidence, lineage, and normalization
 
@@ -342,6 +355,6 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 
 ## 10. Immediate next implementation task
 
-**Phases A and B are closed. Proceed to Phase C — Full Input and Source Acquisition.**
+**Phases A and B remain closed. C1/C2 product implementation is merged on main at `089f7dbd9fbf88ccee79ebe557b4156fb152d162` (PRs #17 and #18). The immediate implementation task is Phase D — format-aware extraction, currently open as PR #19.**
 
-Extend the existing input path to support multiple file uploads, structured CSV/XLSX/JSON registration, direct URL registration and acquisition, and Sitemap/domain-root discovery including nested Sitemaps and permitted page acquisition. Preserve source-level outcomes and provenance for successful, partial, failed, unavailable, empty, unsupported, and unreadable sources. Keep the existing modular-monolith architecture and use the Phase B worker for long-running acquisition. Do not add a queue broker or new infrastructure without measured need.
+Kernel and MySQL/API CI have passed on PR #19's consolidated product-code tree (132 unit tests and 58 integration tests, including canonical numeric extraction, legacy C1 source-observation backfill, deduplicated-source lineage, and process-crash recovery). Keep PR #19 open and unmerged until the user authorizes the merge. The proposed path covers PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON, plus optional OCR, with source locators and parent-artifact lineage. Keep extraction separate from normalization, evidence admission/review, and profile execution. Preserve the C2.1 backlog items about robots redirect scope and `_matching_job` query performance. Keep the existing modular-monolith architecture and reuse the current worker and artifact store; do not add a queue broker without measured need. All manually controlled checklist boxes remain unchanged.

@@ -27,6 +27,8 @@ from ..acquisition.service import (
     register_adapter_modules,
 )
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
+from ..extraction.routes import build_extraction_router
+from ..extraction.service import build_extraction_service
 from ..jobs.repository import JobCaseNotFoundError, JobNotFoundError, PipelineJobRepository
 from ..runtime.contracts import InputKind, InputState, JobStage
 from ..artifacts.store import ArtifactIntegrityError, ArtifactStore
@@ -263,6 +265,12 @@ def create_app(
             if item.strip()
         )
     register_adapter_modules(source_service, configured_adapter_modules)
+    extraction_service = build_extraction_service(
+        session_factory=session_factory,
+        storage=storage,
+        job_repository=job_repository,
+    )
+
     def current_context() -> RequestContext:
         try:
             context = context_provider()
@@ -273,6 +281,8 @@ def create_app(
         if not isinstance(context, RequestContext):
             raise HTTPException(status_code=500, detail="invalid request context provider")
         return context
+
+    extraction_router = build_extraction_router(extraction_service, current_context)
 
     reconcile_stop = Event()
     reconcile_thread: Thread | None = None
@@ -321,6 +331,8 @@ def create_app(
     app.state.job_repository = job_repository
     app.state.source_repository = source_repository
     app.state.source_acquisition_service = source_service
+    app.state.extraction_service = extraction_service
+    app.include_router(extraction_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

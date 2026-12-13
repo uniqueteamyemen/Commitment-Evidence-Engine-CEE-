@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from ..persistence.models import (
     CaseInputRow,
     CaseRow,
     InputArtifactRow,
+    SourceObservationRow,
     TenantRow,
 )
 
@@ -225,6 +227,7 @@ class ArtifactRepository:
         input_row: CaseInputRow,
         artifact_id: str,
         relation_kind: str,
+        source_observation: SourceObservationRow | None = None,
     ) -> CaseInputRow:
         with self._session_factory() as session, session.begin():
             artifact = session.execute(
@@ -248,6 +251,8 @@ class ArtifactRepository:
                     linked_at=datetime.now(timezone.utc),
                 )
             )
+            if source_observation is not None:
+                session.add(source_observation)
             session.flush()
             return input_row
 
@@ -280,6 +285,34 @@ class ArtifactRepository:
                     linked_at=datetime.now(timezone.utc),
                 )
             )
+            now = artifact_row.created_at or datetime.now(timezone.utc)
+            session.add(SourceObservationRow(
+                source_id=f"source-{uuid4().hex}",
+                tenant_id=input_row.tenant_id,
+                case_id=input_row.case_id,
+                input_id=input_row.input_id,
+                source_kind="file_upload",
+                requested_uri=None,
+                final_uri=None,
+                outcome="acquired",
+                checked_at=now,
+                http_status=None,
+                record_count=None,
+                byte_count=artifact_row.byte_length,
+                extracted_char_count=None,
+                failure_code=None,
+                observation_json={
+                    "artifact_id": artifact_row.artifact_id,
+                    "sha256": artifact_row.artifact_sha256,
+                    "byte_length": artifact_row.byte_length,
+                    "media_type": artifact_row.media_type,
+                    "original_name": input_row.original_name,
+                    "input_kind": input_row.kind,
+                    "capture_method": "api_upload",
+                    "duplicate_of_existing": False,
+                },
+                created_at=now,
+            ))
             session.flush()
             return input_row, artifact_row
 

@@ -5,6 +5,8 @@ import atexit
 import os
 from pathlib import Path
 from ..jobs.worker import JobHandlerRegistry
+from ..jobs.repository import PipelineJobRepository
+from ..extraction.service import build_extraction_service
 from ..persistence.database import build_engine, build_session_factory
 from ..runtime.contracts import JobStage
 from ..storage import LocalFilesystemArtifactStorage
@@ -26,9 +28,10 @@ def register_handlers(registry: JobHandlerRegistry) -> None:
     atexit.register(engine.dispose)
     session_factory = build_session_factory(engine)
     storage_root = Path(os.environ.get("CEE_ARTIFACT_ROOT", ".cee-data/artifacts"))
+    storage = LocalFilesystemArtifactStorage(storage_root)
     source_service = SourceAcquisitionService(
         repository=SourceRepository(session_factory),
-        storage=LocalFilesystemArtifactStorage(storage_root),
+        storage=storage,
         default_max_pages=int(os.environ.get("CEE_ACQUISITION_DEFAULT_MAX_PAGES", "50")),
         max_pages_ceiling=int(os.environ.get("CEE_ACQUISITION_MAX_PAGES_CEILING", "500")),
         default_max_requests_per_host=int(
@@ -62,3 +65,10 @@ def register_handlers(registry: JobHandlerRegistry) -> None:
     )
     register_adapter_modules(source_service, configured_adapter_modules)
     registry.register(JobStage.ACQUISITION, source_service.handle_job)
+
+    extraction_service = build_extraction_service(
+        session_factory=session_factory,
+        storage=storage,
+        job_repository=PipelineJobRepository(session_factory),
+    )
+    registry.register(JobStage.EXTRACTION, extraction_service.handle_job)
