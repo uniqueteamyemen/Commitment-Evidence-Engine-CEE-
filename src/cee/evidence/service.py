@@ -405,7 +405,7 @@ class EvidenceService:
             "resulting_state": resulting_state,
             "payload": normalized_payload,
         }
-        row, event = self.repository.decide_for_case(
+        row, event, idempotent_replay = self.repository.decide_for_case(
             tenant_id=tenant_id,
             case_id=case_id,
             evidence_id=evidence_id,
@@ -418,6 +418,7 @@ class EvidenceService:
         return {
             "evidence": self._row_dict(row),
             "review_event": self._review_event_dict(event),
+            "idempotent_replay": idempotent_replay,
         }
 
     def list_review_events(
