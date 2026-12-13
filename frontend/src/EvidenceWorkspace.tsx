@@ -9,6 +9,8 @@ type InputItem = {
   artifact_id: string | null;
   sha256: string | null;
   byte_length: number | null;
+  failure_code: string | null;
+  failure_detail: string | null;
 };
 
 type ExtractionItem = {
@@ -460,7 +462,6 @@ export default function EvidenceWorkspace({ caseId }: Props) {
   const selectedInput = inputs.find((item) => item.input_id === selectedInputId);
   const selectedExtraction = extractions.find((item) => item.extraction_id === selectedExtractionId);
   const selectedSegment = segments.find((item) => item.segment_id === selectedSegmentId);
-  const selectedEvidence = evidence.find((item) => item.evidence_id === selectedEvidenceId);
   const canReview = inspection?.evidence.review_state === "pending";
 
   return (
