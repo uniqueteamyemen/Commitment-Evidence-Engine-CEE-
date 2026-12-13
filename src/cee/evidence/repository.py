@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from ..persistence.models import CaseRow, EvidenceRecordRow
+from ..persistence.models import CaseRow, EvidenceRecordRow, ReviewEventRow
 from ..schema import canonical_bytes
 
 
@@ -22,6 +23,10 @@ class EvidenceNotFoundError(LookupError):
 
 class EvidenceConflictError(RuntimeError):
     """An evidence identity was reused for different immutable provenance."""
+
+
+class EvidenceAlreadyReviewedError(RuntimeError):
+    """The evidence record already has a decision and cannot be reviewed again."""
 
 
 class EvidenceRepository:
@@ -185,3 +190,100 @@ class EvidenceRepository:
             if row is None:
                 raise EvidenceNotFoundError(evidence_id)
             return row
+
+
+    def decide_for_case(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        action: str,
+        resulting_state: str,
+        actor_id: str,
+        reason: str,
+        decision_json: dict[str, Any],
+    ) -> tuple[EvidenceRecordRow, ReviewEventRow]:
+        """Apply one decision to pending evidence and append its audit event atomically."""
+        with self._session_factory() as session, session.begin():
+            row = session.execute(
+                select(EvidenceRecordRow).where(
+                    EvidenceRecordRow.tenant_id == tenant_id,
+                    EvidenceRecordRow.case_id == case_id,
+                    EvidenceRecordRow.evidence_id == evidence_id,
+                ).with_for_update()
+            ).scalar_one_or_none()
+            if row is None:
+                raise EvidenceNotFoundError(evidence_id)
+            if row.review_state != "pending":
+                raise EvidenceAlreadyReviewedError(evidence_id)
+
+            now = datetime.now(timezone.utc)
+            event = ReviewEventRow(
+                review_event_id=f"review-{uuid4().hex}",
+                tenant_id=tenant_id,
+                case_id=case_id,
+                target_type="evidence",
+                target_id=evidence_id,
+                action=action,
+                actor_id=actor_id,
+                reason=reason,
+                decision_json=decision_json,
+                created_at=now,
+            )
+            row.review_state = resulting_state
+            row.reviewed_at = now
+            row.reviewer_id = actor_id
+            row.decision_id = event.review_event_id
+            session.add(event)
+            session.flush()
+            return row, event
+
+    def list_review_events_for_evidence(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[list[ReviewEventRow], int]:
+        """List append-only review events for one tenant-visible evidence record."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 250:
+            raise ValueError("limit must be between 1 and 250")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+
+        with self._session_factory() as session:
+            evidence = session.execute(
+                select(EvidenceRecordRow.evidence_id).where(
+                    EvidenceRecordRow.tenant_id == tenant_id,
+                    EvidenceRecordRow.case_id == case_id,
+                    EvidenceRecordRow.evidence_id == evidence_id,
+                )
+            ).scalar_one_or_none()
+            if evidence is None:
+                raise EvidenceNotFoundError(evidence_id)
+
+            filters = (
+                ReviewEventRow.tenant_id == tenant_id,
+                ReviewEventRow.case_id == case_id,
+                ReviewEventRow.target_type == "evidence",
+                ReviewEventRow.target_id == evidence_id,
+            )
+            total = session.execute(
+                select(func.count()).select_from(ReviewEventRow).where(*filters)
+            ).scalar_one()
+            rows = list(
+                session.execute(
+                    select(ReviewEventRow)
+                    .where(*filters)
+                    .order_by(
+                        ReviewEventRow.created_at,
+                        ReviewEventRow.review_event_id,
+                    )
+                    .limit(limit)
+                    .offset(offset)
+                ).scalars().all()
+            )
+            return rows, total
