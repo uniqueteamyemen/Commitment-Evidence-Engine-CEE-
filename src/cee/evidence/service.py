@@ -373,10 +373,9 @@ class EvidenceService:
         resulting_states = {
             "accept": "accepted",
             "reject": "rejected",
-            "request_correction": "needs_correction",
         }
         if action not in resulting_states:
-            raise ValueError("action must be accept, reject, or request_correction")
+            raise ValueError("action must be accept or reject")
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
             raise ValueError("reviewer identity must contain 1-128 characters")
         if not isinstance(reason, str) or not reason.strip():

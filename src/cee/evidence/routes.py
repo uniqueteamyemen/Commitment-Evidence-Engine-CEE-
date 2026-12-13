@@ -24,7 +24,7 @@ from .service import (
 
 
 class EvidenceReviewRequest(BaseModel):
-    action: Literal["accept", "reject", "request_correction"]
+    action: Literal["accept", "reject"]
     reason: str = Field(min_length=1, max_length=2000)
     decision_payload: dict[str, Any] = Field(default_factory=dict)
 

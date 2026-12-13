@@ -352,26 +352,37 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
             ).scalar_one()
         self.assertEqual(event_count, 1)
 
-    def test_correction_request_is_recorded_and_second_decision_is_rejected(self):
+    def test_partial_support_records_the_observed_gap_and_stops(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
         endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review"
+        assessment = {
+            "assessment": "insufficient",
+            "required": {"value": 500, "unit": "units"},
+            "supported": {"value": 420, "unit": "units"},
+            "gap": {"value": 80, "unit": "units"},
+        }
 
-        first = self.client.post(endpoint, json={
-            "action": "request_correction",
-            "reason": "The extracted value needs source-level clarification.",
-            "decision_payload": {"field": "value", "issue": "ambiguous"},
+        recorded = self.client.post(endpoint, json={
+            "action": "reject",
+            "reason": "The evidence supports 420 of 500 required units; the gap is 80 units.",
+            "decision_payload": assessment,
         })
-        self.assertEqual(first.status_code, 201, first.text)
-        self.assertEqual(first.json()["evidence"]["review_state"], "needs_correction")
+        self.assertEqual(recorded.status_code, 201, recorded.text)
+        result = recorded.json()
+        self.assertEqual(result["evidence"]["review_state"], "rejected")
+        self.assertEqual(result["review_event"]["action"], "reject")
+        self.assertEqual(result["review_event"]["decision"]["payload"], assessment)
         self.assertEqual(
-            first.json()["review_event"]["decision"]["resulting_state"],
-            "needs_correction",
+            result["review_event"]["decision"]["resulting_state"],
+            "rejected",
         )
 
+        # The recorded factual result is final for this evidence item; no
+        # correction request or second review decision is part of this flow.
         second = self.client.post(endpoint, json={
             "action": "accept",
-            "reason": "Retry must not overwrite the first review decision.",
+            "reason": "A second decision must not overwrite the recorded result.",
         })
         self.assertEqual(second.status_code, 409, second.text)
 
@@ -379,13 +390,13 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
             f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
         )
         self.assertEqual(current.status_code, 200, current.text)
-        self.assertEqual(current.json()["review_state"], "needs_correction")
+        self.assertEqual(current.json()["review_state"], "rejected")
         history = self.client.get(
             f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review-events"
         )
         self.assertEqual(history.status_code, 200, history.text)
         self.assertEqual(history.json()["total"], 1)
-        self.assertEqual(history.json()["results"][0]["action"], "request_correction")
+        self.assertEqual(history.json()["results"][0]["decision"]["payload"], assessment)
 
     def test_concurrent_review_decisions_append_exactly_one_event(self):
         case_id = self.create_case()
@@ -484,6 +495,12 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
         endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/review"
+
+        unsupported_correction = self.client.post(endpoint, json={
+            "action": "request_correction",
+            "reason": "Correction requests are not part of the evidence-review contract.",
+        })
+        self.assertEqual(unsupported_correction.status_code, 422)
 
         invalid_action = self.client.post(endpoint, json={
             "action": "maybe",
