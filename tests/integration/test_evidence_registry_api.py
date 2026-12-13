@@ -510,6 +510,31 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(listing.status_code, 200, listing.text)
         self.assertEqual(listing.json()["total"], 0)
 
+    def test_normalization_refuses_tampered_extraction_artifact(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        with self.session_factory() as session:
+            artifact = session.execute(
+                select(ArtifactRow).where(
+                    ArtifactRow.tenant_id == self.tenant_id,
+                    ArtifactRow.case_id == case_id,
+                    ArtifactRow.artifact_id == evidence["artifact_id"],
+                )
+            ).scalar_one()
+            storage_key = artifact.storage_key
+
+        self.storage.put(storage_key, io.BytesIO(b"tampered extraction package"))
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
+        response = self.client.post(endpoint, json={
+            "value_path": "document.first_line",
+            "value_type": "identifier",
+        })
+        self.assertEqual(response.status_code, 500, response.text)
+
+        history = self.client.get(endpoint)
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["total"], 0)
+
     def test_concurrent_review_decisions_append_exactly_one_event(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
