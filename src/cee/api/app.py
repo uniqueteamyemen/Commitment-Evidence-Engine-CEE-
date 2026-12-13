@@ -27,6 +27,9 @@ from ..acquisition.service import (
     register_adapter_modules,
 )
 from ..artifacts.repository import ArtifactRepository, TenantNotProvisionedError
+from ..evidence.repository import EvidenceRepository
+from ..evidence.routes import build_evidence_router
+from ..evidence.service import EvidenceService
 from ..extraction.routes import build_extraction_router
 from ..extraction.service import build_extraction_service
 from ..jobs.repository import JobCaseNotFoundError, JobNotFoundError, PipelineJobRepository
@@ -270,6 +273,12 @@ def create_app(
         storage=storage,
         job_repository=job_repository,
     )
+    evidence_repository = EvidenceRepository(session_factory)
+    evidence_service = EvidenceService(
+        repository=evidence_repository,
+        extraction_repository=extraction_service.repository,
+        store=extraction_service.store,
+    )
 
     def current_context() -> RequestContext:
         try:
@@ -283,6 +292,7 @@ def create_app(
         return context
 
     extraction_router = build_extraction_router(extraction_service, current_context)
+    evidence_router = build_evidence_router(evidence_service, current_context)
 
     reconcile_stop = Event()
     reconcile_thread: Thread | None = None
@@ -332,7 +342,10 @@ def create_app(
     app.state.source_repository = source_repository
     app.state.source_acquisition_service = source_service
     app.state.extraction_service = extraction_service
+    app.state.evidence_repository = evidence_repository
+    app.state.evidence_service = evidence_service
     app.include_router(extraction_router)
+    app.include_router(evidence_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

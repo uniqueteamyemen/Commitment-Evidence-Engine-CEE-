@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-13  
 **Repository:** uniqueteamyemen/Commitment-Evidence-Engine-CEE-  
-**Verified current main commit:** 089f7dbd9fbf88ccee79ebe557b4156fb152d162  
+**Verified current main commit:** b879e922fc26853a1a095c7ca862d424fd3ad5ff  
 **Purpose:** One accurate status report, an updated implementation order, and a manually controlled execution checklist.
 
 ## 1. How this report is used
@@ -18,27 +18,29 @@ The platform is to be built end-to-end before domain campaigns. During platform 
 
 ### Checklist ownership
 
-Every task box in this report is intentionally empty. The user may mark an item directly. The assistant may change an item from [ ] to [x] only after receiving the user's explicit permission. A code change, passing CI run, or inferred completion does not silently change a box.
+Task boxes are manually controlled. On 2026-12-13, the user explicitly directed that Phase D be closed after verification; this authorizes marking only the four extraction-specific Phase D items complete. All other unchecked boxes remain unchanged unless the user authorizes their update. Code changes, CI, or inferred completion do not silently change a box.
 
 ## 2. Verified repository baseline
 
-The current baseline was checked against GitHub at `main` commit `089f7dbd9fbf88ccee79ebe557b4156fb152d162`.
+The current baseline was checked against GitHub at `main` commit `b879e922fc26853a1a095c7ca862d424fd3ad5ff`.
 
 | Item | Verified state |
 |---|---|
-| Pull requests | PRs #17 and #18 merged; PR #19 open for Phase D; PRs #13, #16, and #6 also remain open |
-| Main commit | `089f7dbd9fbf88ccee79ebe557b4156fb152d162` |
-| Kernel workflow | Run `49032279652` — success; 116 tests passed |
-| MySQL/API integration workflow | Run `49032279786` — success; 51 integration tests passed; Alembic check passed |
-| Frontend workflow | Run `49032279770` — success; React/TypeScript production build passed |
+| Pull requests | PRs #17, #18, and #19 merged; PRs #13 (draft Phase E criterion/source contract), #16 (baseline documentation reconciliation), and #6 (archive proof experiment) remain open |
+| Current main commit | `b879e922fc26853a1a095c7ca862d424fd3ad5ff` |
+| Phase D merge commit | `c9f6290a1a649365c9c5608f8386003c7c9d04d2` |
+| Phase D Kernel workflow | Run `49054696097` — success; 132 unit tests passed |
+| Phase D MySQL/API workflow | Run `49054696075` — success; 58 integration tests passed; no new Alembic upgrade operations |
+| Phase D Frontend workflow | Run `49054696077` — success; React/TypeScript production build passed |
 | Database used by CI | Temporary MySQL 8.4 service in GitHub Actions; not a deployed production database |
 | Phase A status | CLOSED on 2026-12-12 by explicit user authorization after post-merge Kernel, MySQL/API, and Frontend verification |
+| Phase D status | CLOSED on 2026-12-13 after PR #19 merge and successful post-merge verification |
 
 PR #6 remains an experiment/proof and is not the production file-intake path. The implementation path is PR #9, its verification record was corrected by PR #10, and PR #11 added the storage-write-failure integration test plus reconciled the implementation records.
 
 ### What the current evidence does and does not prove
 
-The 116 unit tests on the current main commit verify the kernel, profiles, runtime contracts, acquisition utilities, and related regressions. The 51 MySQL/API integration tests exercise the persisted platform paths, including file intake, durable worker behavior, bounded source acquisition, source observations, retries, Sitemap resume, and MySQL migration consistency. PRs #17 and #18 added the C1/C2 intake and acquisition path. The frontend workflow continues to verify the React/TypeScript production build; it does not establish full user-flow coverage.
+Phase D post-merge verification ran against merge commit `c9f6290a1a649365c9c5608f8386003c7c9d04d2`: 132 Kernel tests passed, 58 MySQL/API integration tests passed with no new Alembic upgrade operations, and the Frontend production build passed. These checks exercise the merged Phase D code; the current `main` head `b879e922...` adds only subsequent plan-documentation commits. The earlier 116/51 counts belong to the preceding C1/C2 baseline, not the Phase D merge. The frontend workflow verifies the React/TypeScript production build; it does not establish full user-flow coverage.
 
 These results do not establish production authentication, multi-host/object-storage durability, a distributed transaction across MySQL and the filesystem, a running durable worker, or a deployed production service. PR #11's service-level storage-write-failure test is now merged and passed in the post-merge MySQL/API workflow on the current main commit.
 
@@ -83,10 +85,10 @@ The accurate description is "MySQL schema and migration integration tests passed
 | Artifact application layers | Store, MySQL repository, and intake service implemented as separate product modules |
 | File-intake safeguards | SHA-256/length verification, tenant/case scoping, case-level digest deduplication, idempotency, write/commit compensation, and orphan reconciliation implemented and integration-tested |
 | API | FastAPI case and file-intake surface implemented; request identity is injected through a trusted context |
-| Worker | Database-backed worker implemented: `cee-worker` CLI, explicit handler registry, atomic MySQL claims, lease fencing/renewal, progress, checkpoints, retry/recovery, cancellation, and failure reporting; PRs #12 and #14 merged. Acquisition handler is on main; extraction handler is proposed in PR #19 |
+| Worker | Database-backed worker implemented: `cee-worker` CLI, explicit handler registry, atomic MySQL claims, lease fencing/renewal, progress, checkpoints, retry/recovery, cancellation, and failure reporting; acquisition and extraction handlers are on main (PR #19 merged) |
 | Acquisition | C1/C2 merged in PRs #17 and #18: multiple-file and structured intake, extensible URL/Sitemap adapters, bounded HTTP acquisition, per-host request ledger, per-resource provenance, and Sitemap retry/resume |
-| Extraction | Format-aware PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON adapters plus optional OCR are proposed in PR #19; not yet merged or accepted |
-| Evidence workflow | No complete extraction-to-evidence registration and review service exists |
+| Extraction | Format-aware PDF, DOCX, XLSX, CSV, HTML, TXT, and JSON adapters plus optional OCR are merged in PR #19 and passed post-merge CI |
+| Evidence workflow | Evidence and review tables exist; the tenant-scoped Evidence Registry service/API is the first active Phase E increment and is not yet merged as a complete workflow |
 | Profile execution | Registry/envelope foundation exists; no full durable case-to-run orchestrator exists |
 | Audit history | Review-event and run-manifest tables exist; a general platform activity/audit service does not |
 | Frontend | Minimal React screen supports case creation and single-file upload/download; full workflow is not implemented |
@@ -188,16 +190,16 @@ The PDF implementation uses pdfplumber/pdfminer.six and does not include PyMuPDF
 
 To align upstream source identity with Phase E, this PR also creates a C1 file_upload source observation atomically with new local upload metadata and lazily backfills historical C1 uploads without altering original artifact bytes. Separate Phase C source observations that share one deduplicated artifact receive separate extraction identities; their provenance is not collapsed.
 
-PR #19 is merged. The report's manually controlled checklist boxes remain unchanged.
+PR #19 is merged. Following the user's explicit direction to close Phase D, the four extraction-only checklist items in section 9 are marked complete. The separate Phase E evidence, lineage, normalization, and review items remain unchecked.
 
 ### Phase E — Evidence, lineage, and normalization
 
-**Status: NEXT IMPLEMENTATION PHASE — not yet implemented as an end-to-end service.** Phase A–D foundations already present and must be reused rather than rebuilt:
+**Status: ACTIVE — first implementation increment implemented and CI-verified on PR #20; Phase E is not yet complete end-to-end.** PR #20 is open (not merged) from `feat/phase-e-evidence-registry-v1`. On code commit `26ff9d2547f54a4dae2ee349be07028b756e5f88`, Kernel run `49056270139` passed all 132 tests and MySQL/API run `49056269987` passed all 62 integration tests, including the four new Evidence Registry cases; `alembic check` reported no new upgrade operations. The documentation follow-up does not change product code. Phase A–D foundations already present and must be reused rather than rebuilt:
 
 - `artifacts`, `input_artifacts`, and immutable parent/child artifact links preserve original and derived bytes and their hashes;
 - `source_observations` preserves C1 upload, C2 acquisition, and Phase D extraction identities;
 - Phase D extraction packages expose `source_id`, `extraction_id`, `extractor_version`, `locator_type`, and `locator`;
-- `EvidenceRecordRow` and `ReviewEventRow` are already defined in the persistence model and initial migration. They are schema foundations, not a completed Evidence Registry: the tenant-scoped evidence repository, service, API operations, and review flow still need implementation.
+- `EvidenceRecordRow` and `ReviewEventRow` are already defined in the persistence model and initial migration. They are schema foundations, not a completed Evidence Registry. The first tenant-scoped registration/inspection increment is implemented in PR #20 (open, not merged) on branch `feat/phase-e-evidence-registry-v1`; its Kernel and MySQL/API checks passed as recorded above. Review operations and the remaining Phase E behavior are still pending.
 
 Implement Phase E in connected increments:
 
@@ -207,7 +209,7 @@ Implement Phase E in connected increments:
 4. **Normalization.** Add deterministic, versioned transformations for dates, quantities, units, currencies, identifiers, parties, and event records. Preserve raw extracted values and their source anchors alongside normalized values and transformation provenance; never overwrite the source or extraction artifact.
 5. **Inspection and correction workflows.** Expose tenant-scoped APIs and user-facing views to inspect the extracted segment, original source, lineage, evidence status, review history, and normalization/correction provenance.
 
-**First Phase E implementation slice:** establish the Evidence Registry repository/service/API contract and integration tests for one segment → one evidence record → exact source and extraction lineage → idempotent replay. Do not recreate the existing evidence/review tables or start with a broad normalization engine before this evidence anchor path is working.
+**First Phase E implementation slice — PR #20:** [Open pull request](https://github.com/uniqueteamyemen/Commitment-Evidence-Engine-CEE-/pull/20). It implements the Evidence Registry repository/service/API and MySQL integration tests for one segment → one evidence record → exact source and extraction lineage → idempotent replay. On implementation commit `26ff9d2547f54a4dae2ee349be07028b756e5f88`, Kernel run `49056270139` passed 132 tests; MySQL/API run `49056269987` passed 62 integration tests; `alembic check` reported no new upgrade operations. The four added integration cases cover exact anchors and replay, separate evidence for separate source observations over shared bytes, tenant/missing-segment rejection, and tamper rejection. The PR is open and not merged. It reuses existing evidence/review tables and the artifact store; no migration or new queue was introduced. Do not start a broad normalization engine before this evidence anchor path is working.
 
 The idea of an upstream source group is useful provenance metadata. Its effect on a domain judgment belongs to the selected profile; a universal max/sum rule should not be imposed on the shared platform.
 
@@ -294,7 +296,7 @@ Existing kernel regression tests continue throughout. This sequence defers broad
 
 ## 9. Execution checklist
 
-Phase A's nine acceptance items are checked based on merged implementation and post-merge CI evidence. All remaining items stay unchecked until their own acceptance evidence and explicit authorization.
+Phase A's nine acceptance items and Phase B's four worker items are checked. Phase D's four extraction items were checked on 2026-12-13 after the user's explicit direction and successful post-merge CI. C1/C2 boxes are left as previously recorded; Phase E and later work remain unchecked until their own implementation evidence and explicit authorization.
 
 ### A. First real file
 
@@ -324,18 +326,21 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 - [ ] Automated Sitemap-based page acquisition.
 - [ ] Per-source acquisition outcomes and lineage.
 
-### D. Extraction and evidence
+### D. Extraction
 
-- [ ] PDF and DOCX extraction with locators.
-- [ ] XLSX and CSV extraction with cell/row locators.
-- [ ] HTML, TXT, and JSON extraction with locators.
-- [ ] OCR adapter where required.
+- [x] PDF and DOCX extraction with locators.
+- [x] XLSX and CSV extraction with cell/row locators.
+- [x] HTML, TXT, and JSON extraction with locators.
+- [x] OCR adapter where required.
+
+### E. Evidence, lineage, and normalization
+
 - [ ] Evidence registry and source lineage.
 - [ ] Duplicate handling that preserves provenance.
 - [ ] Normalization of common typed values.
 - [ ] Evidence inspection and review/correction screens.
 
-### E. Profiles, reports, and history
+### F. Profiles, reports, and history
 
 - [ ] Durable profile execution service.
 - [ ] Run manifest and result persistence.
@@ -344,7 +349,7 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 - [ ] Historical run replay.
 - [ ] General platform activity history.
 
-### F. Frontend and operations
+### G. Frontend and operations
 
 - [ ] Complete React user workflow connected to the API.
 - [ ] Documented local startup and deployment package.
@@ -352,7 +357,7 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 - [ ] Logs, health checks, backup, and restore.
 - [ ] End-to-end test from case creation to export and replay.
 
-### G. After the platform is complete
+### H. After the platform is complete
 
 - [ ] Governance and agent-control layer.
 - [ ] AGENTS.md and agent operating instructions.
@@ -363,6 +368,6 @@ Phase A's nine acceptance items are checked based on merged implementation and p
 
 ## 10. Immediate next implementation task
 
-**Phases A and B remain closed. C1/C2 (PRs #17 and #18) and Phase D (PR #19; merge commit `c9f6290a1a649365c9c5608f8386003c7c9d04d2`) are merged. The immediate implementation task is Phase E — Evidence Registry, lineage, and normalization.**
+**Phases A, B, and D are closed. C1/C2 (PRs #17 and #18) and Phase D (PR #19; merge commit `c9f6290a1a649365c9c5608f8386003c7c9d04d2`) are merged. Phase E — Evidence Registry, lineage, and normalization — is active on branch `feat/phase-e-evidence-registry-v1` from current main `b879e922fc26853a1a095c7ca862d424fd3ad5ff`.**
 
-Post-merge verification for Phase D passed on the main merge commit: Kernel run `49054696097` (132 tests), MySQL/API run `49054696075` (58 integration tests; no new migration operations), and Frontend run `49054696077` (production build). Start Phase E by implementing the evidence registration path on the existing `EvidenceRecordRow` and `ReviewEventRow` schema foundations. Reuse Phase A–D artifact/source/extraction lineage; do not rebuild those layers. First prove one extracted segment can be registered as an immutable evidence record with exact source_id, extraction_id, extractor_version, locator_type, locator, and idempotent replay. Then add review/audit operations, duplicate-safe lineage semantics, versioned normalization, and inspection/correction workflows. Keep extraction separate from normalization and judgment; preserve the C2.1 backlog items about robots redirect scope and `_matching_job` query performance. Keep the existing modular-monolith architecture and reuse the current worker and artifact store; do not add a queue broker without measured need. All manually controlled checklist boxes remain unchanged.
+Post-merge verification for Phase D passed on its main merge commit: Kernel run `49054696097` (132 tests), MySQL/API run `49054696075` (58 integration tests; no new migration operations), and Frontend run `49054696077` (production build). PR #20 is open and not merged. Its first Phase E increment registers a selected extraction segment as an immutable, pending evidence record, retaining the upstream Phase C source_id, extraction_id, extractor_version, exact locator, and deterministic idempotent identity. It verifies source and derived artifact bytes and reuses the existing EvidenceRecordRow, source/extraction repositories, and artifact store; no migration or new queue is needed. On implementation commit `26ff9d2547f54a4dae2ee349be07028b756e5f88`, Kernel run `49056270139` passed 132 tests and MySQL/API run `49056269987` passed 62 integration tests, with `alembic check` reporting no new operations. Remaining Phase E work is review/audit, duplicate-safe lineage, versioned normalization, and inspection/correction workflows. Keep extraction separate from normalization and judgment; preserve the C2.1 backlog items about robots redirect scope and `_matching_job` query performance. The existing modular-monolith architecture remains in place.

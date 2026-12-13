@@ -1,0 +1,187 @@
+"""Tenant- and case-scoped persistence for immutable evidence registrations."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from ..persistence.models import CaseRow, EvidenceRecordRow
+from ..schema import canonical_bytes
+
+
+class EvidenceCaseNotFoundError(LookupError):
+    """The requested case is not visible in the trusted tenant scope."""
+
+
+class EvidenceNotFoundError(LookupError):
+    """The requested evidence record is not visible in the trusted case scope."""
+
+
+class EvidenceConflictError(RuntimeError):
+    """An evidence identity was reused for different immutable provenance."""
+
+
+class EvidenceRepository:
+    """Persist evidence rows without mutating source or extraction artifacts."""
+
+    def __init__(self, session_factory: Any) -> None:
+        self._session_factory = session_factory
+
+    @staticmethod
+    def _same_registration(
+        row: EvidenceRecordRow,
+        *,
+        artifact_id: str,
+        source_id: str,
+        evidence_kind: str,
+        locator_json: dict[str, Any],
+        provenance_json: dict[str, Any],
+    ) -> bool:
+        return (
+            row.artifact_id == artifact_id
+            and row.source_id == source_id
+            and row.evidence_kind == evidence_kind
+            and canonical_bytes(row.locator_json) == canonical_bytes(locator_json)
+            and canonical_bytes(row.provenance_json) == canonical_bytes(provenance_json)
+        )
+
+    @classmethod
+    def _require_same_registration(cls, row: EvidenceRecordRow, **expected: Any) -> None:
+        if not cls._same_registration(row, **expected):
+            raise EvidenceConflictError(
+                "The deterministic evidence identity already exists with different provenance."
+            )
+
+    def register(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        artifact_id: str,
+        source_id: str,
+        evidence_kind: str,
+        locator_json: dict[str, Any],
+        provenance_json: dict[str, Any],
+    ) -> tuple[EvidenceRecordRow, bool]:
+        """Create once; a repeated identical registration returns the original row."""
+        expected = {
+            "artifact_id": artifact_id,
+            "source_id": source_id,
+            "evidence_kind": evidence_kind,
+            "locator_json": locator_json,
+            "provenance_json": provenance_json,
+        }
+        try:
+            with self._session_factory() as session, session.begin():
+                case = session.execute(
+                    select(CaseRow.case_id).where(
+                        CaseRow.tenant_id == tenant_id,
+                        CaseRow.case_id == case_id,
+                    )
+                ).scalar_one_or_none()
+                if case is None:
+                    raise EvidenceCaseNotFoundError(case_id)
+                existing = session.execute(
+                    select(EvidenceRecordRow).where(
+                        EvidenceRecordRow.tenant_id == tenant_id,
+                        EvidenceRecordRow.case_id == case_id,
+                        EvidenceRecordRow.evidence_id == evidence_id,
+                    ).with_for_update()
+                ).scalar_one_or_none()
+                if existing is not None:
+                    self._require_same_registration(existing, **expected)
+                    return existing, True
+
+                row = EvidenceRecordRow(
+                    evidence_id=evidence_id,
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    artifact_id=artifact_id,
+                    source_id=source_id,
+                    evidence_kind=evidence_kind,
+                    locator_json=locator_json,
+                    provenance_json=provenance_json,
+                    review_state="pending",
+                    recorded_at=datetime.now(timezone.utc),
+                )
+                session.add(row)
+                session.flush()
+                return row, False
+        except IntegrityError:
+            # Resolve concurrent registration using the deterministic identity.
+            # If the conflicting key belongs to another record, preserve the error.
+            with self._session_factory() as session:
+                existing = session.execute(
+                    select(EvidenceRecordRow).where(
+                        EvidenceRecordRow.tenant_id == tenant_id,
+                        EvidenceRecordRow.case_id == case_id,
+                        EvidenceRecordRow.evidence_id == evidence_id,
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    raise
+                self._require_same_registration(existing, **expected)
+                return existing, True
+
+    def list_for_case(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        review_state: str | None = None,
+    ) -> tuple[list[EvidenceRecordRow], int]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 250:
+            raise ValueError("limit must be between 1 and 250")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        with self._session_factory() as session:
+            case = session.execute(
+                select(CaseRow.case_id).where(
+                    CaseRow.tenant_id == tenant_id,
+                    CaseRow.case_id == case_id,
+                )
+            ).scalar_one_or_none()
+            if case is None:
+                raise EvidenceCaseNotFoundError(case_id)
+            statement = select(EvidenceRecordRow).where(
+                EvidenceRecordRow.tenant_id == tenant_id,
+                EvidenceRecordRow.case_id == case_id,
+            )
+            total_statement = select(func.count()).select_from(EvidenceRecordRow).where(
+                EvidenceRecordRow.tenant_id == tenant_id,
+                EvidenceRecordRow.case_id == case_id,
+            )
+            if review_state is not None:
+                statement = statement.where(EvidenceRecordRow.review_state == review_state)
+                total_statement = total_statement.where(EvidenceRecordRow.review_state == review_state)
+            total = session.execute(total_statement).scalar_one()
+            rows = list(
+                session.execute(
+                    statement.order_by(
+                        EvidenceRecordRow.recorded_at,
+                        EvidenceRecordRow.evidence_id,
+                    ).limit(limit).offset(offset)
+                ).scalars().all()
+            )
+            return rows, total
+
+    def get_for_case(
+        self, *, tenant_id: str, case_id: str, evidence_id: str
+    ) -> EvidenceRecordRow:
+        with self._session_factory() as session:
+            row = session.execute(
+                select(EvidenceRecordRow).where(
+                    EvidenceRecordRow.tenant_id == tenant_id,
+                    EvidenceRecordRow.case_id == case_id,
+                    EvidenceRecordRow.evidence_id == evidence_id,
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise EvidenceNotFoundError(evidence_id)
+            return row
