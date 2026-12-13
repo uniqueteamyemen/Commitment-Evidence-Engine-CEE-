@@ -37,6 +37,7 @@ def build_commitment_signals(
     """
     if not isinstance(commitment_version_id, str) or not commitment_version_id.strip():
         raise ValueError("commitment_version_id must be non-empty")
+    from ..evidence.normalization import NORMALIZER_VERSION
 
     rows = sorted(normalization_rows, key=lambda row: row.normalization_id)
     seen_ids: set[str] = set()
@@ -48,9 +49,13 @@ def build_commitment_signals(
             raise ValueError("duplicate normalization_id in profile binding")
         seen_ids.add(normalization_id)
 
-        if row.value_type != "event" or row.normalizer_id != "cee.event":
+        if (
+            row.value_type != "event"
+            or row.normalizer_id != "cee.event"
+            or row.normalizer_version != NORMALIZER_VERSION
+        ):
             raise ValueError(
-                f"normalization {normalization_id} is not a CEE event normalization"
+                f"normalization {normalization_id} does not use the supported CEE event normalizer contract"
             )
         normalized = row.normalized_value_json
         if not isinstance(normalized, dict) or set(normalized) != {

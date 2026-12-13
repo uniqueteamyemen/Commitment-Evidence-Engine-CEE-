@@ -27,6 +27,7 @@ from .repository import (
     RunEvidenceNotFoundError,
     RunNormalizationNotFoundError,
     RunNotFoundError,
+    RunStoredResultIntegrityError,
 )
 
 
@@ -180,6 +181,8 @@ def build_profile_run_router(
             )
         except RunNotFoundError as exc:
             raise HTTPException(status_code=404, detail="run not found") from exc
+        except RunStoredResultIntegrityError as exc:
+            raise HTTPException(status_code=500, detail="stored run failed manifest or result integrity verification") from exc
         return _run_pair_payload(manifest, result)
 
     return router

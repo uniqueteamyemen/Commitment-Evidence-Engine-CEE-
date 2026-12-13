@@ -237,6 +237,10 @@ class CommitmentProfileRunService:
                 != normalization.evidence_id
                 or normalization.provenance_json.get("source_id")
                 != evidence_row.source_id
+                or normalization.provenance_json.get("extraction_id")
+                != evidence_row.provenance_json.get("extraction", {}).get("extraction_id")
+                or canonical_bytes(normalization.provenance_json.get("evidence_provenance"))
+                != canonical_bytes(evidence_row.provenance_json)
                 or normalization.provenance_json.get("source_locator")
                 != evidence_row.locator_json
             ):

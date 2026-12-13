@@ -38,6 +38,10 @@ class RunNotFoundError(LookupError):
     """The requested run is not visible in the trusted tenant/case scope."""
 
 
+class RunStoredResultIntegrityError(RuntimeError):
+    """A persisted run manifest/result no longer matches its stored digest."""
+
+
 class ProfileRunRepository:
     """Read profile inputs and persist a sealed manifest/result pair atomically."""
 
@@ -282,4 +286,36 @@ class ProfileRunRepository:
             ).one_or_none()
             if pair is None:
                 raise RunNotFoundError(run_id)
+
+            manifest, result = pair
+            stored = manifest.payload_json
+            if not isinstance(stored, dict):
+                raise RunStoredResultIntegrityError("stored run payload is not a JSON object")
+            manifest_payload = stored.get("manifest")
+            profile_input = stored.get("profile_input")
+            if not isinstance(manifest_payload, dict) or not isinstance(profile_input, dict):
+                raise RunStoredResultIntegrityError("stored run payload is missing its manifest or profile input")
+            expected_manifest_sha = manifest_payload.get("manifest_sha256")
+            manifest_body = {
+                key: value for key, value in manifest_payload.items()
+                if key != "manifest_sha256"
+            }
+            if (
+                expected_manifest_sha != manifest.manifest_sha256
+                or sha256_hex(manifest_body) != manifest.manifest_sha256
+                or sha256_hex(profile_input) != manifest_payload.get("profile_input_sha256")
+            ):
+                raise RunStoredResultIntegrityError("stored run manifest or profile input digest does not match")
+
+            if not isinstance(result.output_json, dict):
+                raise RunStoredResultIntegrityError("stored assessment result is not a JSON object")
+            output_body = {
+                key: value for key, value in result.output_json.items()
+                if key != "output_sha256"
+            }
+            if (
+                result.output_json.get("output_sha256") != result.output_sha256
+                or sha256_hex(output_body) != result.output_sha256
+            ):
+                raise RunStoredResultIntegrityError("stored assessment result digest does not match")
             return pair
