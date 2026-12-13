@@ -21,7 +21,7 @@ from .execution import (
     ProfileRunInputError,
     ProfileRunIntegrityError,
 )
-from .repository import (
+from ..runtime.repository import (
     RunArtifactLineageError,
     RunCaseNotFoundError,
     RunEvidenceNotFoundError,
