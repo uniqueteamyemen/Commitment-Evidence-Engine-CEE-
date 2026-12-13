@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import EvidenceWorkspace from "./EvidenceWorkspace";
 
 type CaseItem = {
   case_id: string;
@@ -594,9 +595,12 @@ export default function App() {
         )}
       </section>
 
+      <EvidenceWorkspace caseId={selectedCaseId} />
+
       <footer className="text-xs leading-5 text-slate-500">
-        Development interface for local file intake and extensible source registration.
-        Content extraction, evidence review, and profile execution are separate platform increments.
+        Development interface for case intake, source acquisition, extraction, evidence inspection,
+        factual review outcomes, and source-bound normalization. Profile execution and result
+        interpretation remain separate platform increments.
       </footer>
     </main>
   );
