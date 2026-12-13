@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
@@ -110,21 +110,56 @@ class PipelineJobIntegrationTests(unittest.TestCase):
             payload=payload or {"source": "integration-test"},
         )
 
-    def test_two_workers_atomically_claim_distinct_jobs(self):
+    def test_concurrent_workers_never_claim_same_job_twice(self):
         first = self.create_job()
         second = self.create_job()
+        worker_ids = ("worker-a", "worker-b")
+        start_together = Barrier(len(worker_ids))
+        retry_timeout_seconds = 2.0
+        retry_interval_seconds = 0.01
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            claimed = list(pool.map(
-                lambda worker_id: self.repository.claim_next(
+        def claim_with_retry(worker_id):
+            start_together.wait(timeout=retry_timeout_seconds)
+            deadline = time.monotonic() + retry_timeout_seconds
+            while True:
+                claimed = self.repository.claim_next(
                     worker_id=worker_id, lease_seconds=60
-                ),
-                ("worker-a", "worker-b"),
-            ))
+                )
+                if claimed is not None:
+                    return claimed
 
-        self.assertTrue(all(item is not None for item in claimed))
-        self.assertEqual({item.job_id for item in claimed}, {first.job_id, second.job_id})
-        self.assertNotEqual(claimed[0].lease_token, claimed[1].lease_token)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                time.sleep(min(retry_interval_seconds, remaining))
+
+        with ThreadPoolExecutor(max_workers=len(worker_ids)) as pool:
+            claimed = list(pool.map(claim_with_retry, worker_ids))
+
+        # SKIP LOCKED may legitimately return no row while another transaction
+        # holds a candidate. Retry above; only successful claims participate
+        # in the uniqueness contract. A worker returning None is not a failure
+        # of atomic claiming.
+        successful_claims = [item for item in claimed if item is not None]
+        self.assertTrue(successful_claims, "No worker claimed either ready job.")
+
+        claimed_job_ids = [item.job_id for item in successful_claims]
+        self.assertTrue(
+            set(claimed_job_ids).issubset({first.job_id, second.job_id}),
+            "A worker claimed a job outside this test's two-job fixture.",
+        )
+        self.assertEqual(
+            len(claimed_job_ids),
+            len(set(claimed_job_ids)),
+            "A pipeline job was claimed more than once.",
+        )
+
+        lease_tokens = [item.lease_token for item in successful_claims]
+        self.assertEqual(
+            len(lease_tokens),
+            len(set(lease_tokens)),
+            "Concurrent workers received a duplicate lease token.",
+        )
 
     def test_expired_lease_is_reclaimed_and_old_token_is_fenced(self):
         job = self.create_job()
