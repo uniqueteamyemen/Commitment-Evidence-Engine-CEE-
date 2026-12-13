@@ -147,6 +147,8 @@ class MatchingRepository:
                 raise MatchingCaseNotFoundError(case_id)
             latest = (
                 select(
+                    MatchingContractVersionRow.tenant_id,
+                    MatchingContractVersionRow.case_id,
                     MatchingContractVersionRow.contract_id,
                     func.max(MatchingContractVersionRow.version_number).label("latest_version"),
                 )
@@ -154,7 +156,11 @@ class MatchingRepository:
                     MatchingContractVersionRow.tenant_id == tenant_id,
                     MatchingContractVersionRow.case_id == case_id,
                 )
-                .group_by(MatchingContractVersionRow.contract_id)
+                .group_by(
+                    MatchingContractVersionRow.tenant_id,
+                    MatchingContractVersionRow.case_id,
+                    MatchingContractVersionRow.contract_id,
+                )
                 .subquery()
             )
             return list(
@@ -163,6 +169,8 @@ class MatchingRepository:
                     .join(
                         latest,
                         and_(
+                            MatchingContractVersionRow.tenant_id == latest.c.tenant_id,
+                            MatchingContractVersionRow.case_id == latest.c.case_id,
                             MatchingContractVersionRow.contract_id == latest.c.contract_id,
                             MatchingContractVersionRow.version_number == latest.c.latest_version,
                         ),
@@ -213,9 +221,12 @@ class MatchingRepository:
         contract_id: str,
         contract_version_id: str,
         contract_sha256: str,
-        approved_by: str,
         expected_name: str,
+        expected_template_id: str,
+        expected_version_number: int,
+        expected_parent_contract_version_id: str | None,
         expected_spec_json: dict[str, Any],
+        approved_by: str,
         now: datetime,
     ) -> tuple[MatchingContractVersionRow, bool]:
         with self._session_factory() as session, session.begin():
@@ -230,14 +241,32 @@ class MatchingRepository:
             if row is None:
                 raise MatchingContractNotFoundError(contract_version_id)
             if row.lifecycle_state == "approved":
-                if row.contract_sha256 == contract_sha256:
+                same_draft = (
+                    row.name == expected_name
+                    and row.template_id == expected_template_id
+                    and row.version_number == expected_version_number
+                    and row.parent_contract_version_id == expected_parent_contract_version_id
+                    and row.spec_json == expected_spec_json
+                )
+                if (
+                    same_draft
+                    and row.contract_sha256 is not None
+                    and row.approved_by is not None
+                    and row.approved_at is not None
+                ):
                     return row, True
                 raise MatchingContractFrozenError(contract_version_id)
             if row.lifecycle_state != "draft":
                 raise MatchingContractStateError("only a draft contract version can be approved")
-            if row.name != expected_name or row.spec_json != expected_spec_json:
+            if (
+                row.name != expected_name
+                or row.template_id != expected_template_id
+                or row.version_number != expected_version_number
+                or row.parent_contract_version_id != expected_parent_contract_version_id
+                or row.spec_json != expected_spec_json
+            ):
                 raise MatchingContractStateError(
-                    "draft changed while approval was being prepared; reload the latest version and approve again"
+                    "draft changed during approval; reload the contract before approving"
                 )
             row.lifecycle_state = "approved"
             row.contract_sha256 = contract_sha256
@@ -360,6 +389,7 @@ class MatchingRepository:
                 EvidenceRecordRow.recorded_at <= as_of,
                 SourceObservationRow.checked_at.is_not(None),
                 SourceObservationRow.checked_at <= as_of,
+                SourceObservationRow.created_at <= as_of,
                 SourceObservationRow.outcome == "acquired",
             )
             .order_by(

@@ -1,38 +1,34 @@
-# Deterministic Matching Contracts v1
+# Deterministic Matching Contract Engine v1
 
 **Contract schema:** `cee.match-contract/1.0`  
-**Engine version:** `1.0.0`  
-**Implementation scope:** versioned contracts, source-bound field mapping, deterministic structured-record matching, tenant-scoped persistence, and replay.
+**Matching engine:** `1.0.0`  
+**Lifecycle:** draft → approved/frozen → new draft revision  
+**Purpose:** deterministic comparison of structured records from two explicitly selected source sets.
 
-## 1. Operating model
+## 1. Contract operating model
 
-A matching contract is configured and revised while it is a **draft**. The approved specification fixes:
+A user creates a matching contract from an illustrative template or supplies a custom specification. While the contract is a **draft**, its fields, source mappings, normalizers, exact match keys, and display fields can be edited and validated.
 
-- the source record grouping rule;
-- each field's extraction segment kind;
-- the exact source locator filter, where required;
-- the explicit value selector within a segment;
-- the value type and normalizer ID/version;
-- the exact match keys and one-to-one cardinality;
-- the fields to display in the comparison.
+An authorized actor approves a specific draft version. Approval binds the contract identity, version, parent version, name, template, complete specification, approver identity, and approval timestamp into a SHA-256 digest. The API refuses edits to an approved version. A change requires a new draft revision linked to the prior approved version.
 
-Approval seals the complete contract identity, version, field map, and rules in a SHA-256 digest. The execution service accepts only that approved version and rechecks the digest before every run.
+The execution API accepts only an approved version and checks its digest before running. Individual record pairs are not sent for human approval, selection, correction, or confirmation. The engine reports deterministic results under the approved rules.
 
-An approved version cannot be edited. A change creates a new draft revision whose parent is the previous approved version. Existing approvals and run records are retained. The same source data and contract version reproduce the same deterministic result; no person chooses or approves individual pairs.
+A run is immutable and is bound to its explicit input IDs, contract version, software identity when configured, and `as_of` cutoff.
 
-## 2. What the engine decides
+## 2. Matching semantics
 
-V1 supports one exact operation:
+V1 implements one deterministic matching mode:
 
-- Every declared key must be present exactly once in a source record.
-- Each key compares by exact equality of its canonical normalized JSON value.
-- All declared keys must match. There is no similarity percentage, fuzzy search, weighting, confidence score, or inferred threshold.
-- Cardinality is fixed to `one_to_one`. Duplicate or competing keys are `ambiguous`; the engine never selects the first candidate.
-- A missing, invalid, or multiply supplied key is `incomplete`, not `unmatched`.
-- A valid key match remains a match even when a non-key field differs; the non-key field is reported separately as `different`.
-- Record outcomes are `matched`, `unmatched`, `ambiguous`, and `incomplete`.
+- `all_exact`: every declared key must be present exactly once and have an equal canonical normalized value.
+- `one_to_one`: a record may correspond to no more than one record on the other side.
+- `matched`: exactly one eligible record exists on each side for the complete key.
+- `unmatched`: a complete key has no record on the other side.
+- `ambiguous`: duplicate or competing complete keys exist on either side; no candidate is selected.
+- `incomplete`: a required key is missing, duplicated within a record, invalid, or cannot be extracted under the frozen source binding.
 
-These are data-correspondence outcomes under a frozen field map. They do not establish the truth of the source data or the authority of its issuer.
+Non-key fields are reported independently as `equal`, `different`, `missing_left`, `missing_right`, or `missing_both`. A difference in a non-key field does not silently cancel a match established by the explicit key rule.
+
+V1 does not compute fuzzy similarity, text coverage, weights, confidence, probabilities, inferred thresholds, semantic equivalence, or AI judgements. Exact matching means equality after the normalizer explicitly named in the contract.
 
 ## 3. Contract specification
 
@@ -45,15 +41,20 @@ The specification has exactly these top-level fields:
 - `matching`
 - `display_fields`
 
-Each field has `field_id`, `value_path`, `value_type`, `normalizer_id`, `normalizer_version`, and `source_binding`.
+Each field declares:
 
-Example for a headerless CSV source:
+- `field_id`: stable contract-level field identifier;
+- `value_path`: stable label used to collect the field's derived value;
+- `value_type`, `normalizer_id`, and `normalizer_version`;
+- `source_binding.left` and `source_binding.right`: independent source maps for the two input sides.
+
+Example: left and right CSV sources may use different column orders.
 
 ```json
 {
   "schema_version": "cee.match-contract/1.0",
   "template_id": "custom",
-  "record_grouping": { "locator_type": "csv_row" },
+  "record_grouping": { "left": "csv_row", "right": "xlsx_cell" },
   "fields": [
     {
       "field_id": "thesis_record_id",
@@ -62,9 +63,16 @@ Example for a headerless CSV source:
       "normalizer_id": "cee.identifier",
       "normalizer_version": "1.0.0",
       "source_binding": {
-        "segment_kind": "csv_row",
-        "locator_match": {},
-        "value_selector": { "path": [0] }
+        "left": {
+          "segment_kind": "csv_row",
+          "locator_match": {},
+          "value_selector": { "path": [0] }
+        },
+        "right": {
+          "segment_kind": "csv_row",
+          "locator_match": {},
+          "value_selector": { "path": [2] }
+        }
       }
     },
     {
@@ -74,9 +82,16 @@ Example for a headerless CSV source:
       "normalizer_id": "cee.identifier",
       "normalizer_version": "1.0.0",
       "source_binding": {
-        "segment_kind": "csv_row",
-        "locator_match": {},
-        "value_selector": { "path": [5] }
+        "left": {
+          "segment_kind": "csv_row",
+          "locator_match": {},
+          "value_selector": { "path": [5] }
+        },
+        "right": {
+          "segment_kind": "csv_row",
+          "locator_match": {},
+          "value_selector": { "path": [4] }
+        }
       }
     }
   ],
@@ -89,82 +104,77 @@ Example for a headerless CSV source:
 }
 ```
 
-`value_path` is a contract field label, not an executable path expression. `source_binding` is the actual frozen map from the extracted segment to that field.
+`value_path` is a field label, not a JSONPath expression or executable code. `value_selector` is a bounded sequence of literal object keys and/or zero-based array indexes. It has no expression language, wildcard, or code execution.
 
-A source selector is a bounded sequence of literal object keys and/or zero-based array indexes. It contains no expression language, code, or wildcard. If a selector or typed value cannot be resolved, the field receives an explicit invalid/incomplete diagnostic; the engine does not guess a nearby value.
+Supported normalizer pairs are the existing CEE types: `date/cee.date`, `datetime/cee.datetime`, `quantity/cee.quantity`, `currency/cee.currency`, `identifier/cee.identifier`, `party/cee.party`, and `event/cee.event`. V1 pins them to normalizer version `1.0.0`. Implicit unit or currency conversion, party identity resolution, transliteration, stemming, and semantic inference are not performed.
 
-V1 supports the existing CEE normalizers: `date/cee.date`, `datetime/cee.datetime`, `quantity/cee.quantity`, `currency/cee.currency`, `identifier/cee.identifier`, `party/cee.party`, and `event/cee.event`. Each is pinned to normalizer version `1.0.0`. Unit and currency conversions, party identity resolution, stemming, translation, and semantic inference are not implicit operations.
+## 4. Source record grouping and field mapping
 
-## 4. Source bindings by extraction format
+The contract declares independent record-grouping locator types for the left and right sides. Every field binding must use the extraction segment kind corresponding to that side's locator type. One side can be CSV while the other is XLSX, DOCX table cells, HTML table rows, or JSON-path values.
 
-The approved contract's `record_grouping.locator_type` selects the grouping model. Each field's source binding must declare the corresponding segment kind.
-
-| Grouping type | Segment kind | Frozen field mapping |
+| Side-specific locator type | Extraction segment kind | Frozen source binding |
 |---|---|---|
-| `csv_row` | `csv_row` | `value_selector.path` selects the column index from the row array. `locator_match` must be empty. |
-| `xlsx_cell` | `xlsx_cell` | `locator_match` selects exact worksheet name and/or column number. The cell value is the field value. |
-| `docx_table_cell` | `docx_table_cell` | `locator_match` selects exact table number and/or column number. The cell value is the field value. |
-| `html_table_row` | `html_table_row` | `locator_match` selects the exact table selector; `value_selector.path` selects the column in the extracted row array. |
-| `json_path` | `json_value` | `locator_match.json_path_pattern` selects an exact JSONPath leaf pattern. V1's only wildcard form is `[*]`, matching a numeric array index. The leaf value is the field value. |
+| `csv_row` | `csv_row` | Empty `locator_match`; `value_selector.path` selects a column index from the row array. |
+| `xlsx_cell` | `xlsx_cell` | Exact worksheet name and/or column number in `locator_match`; the extracted cell value is used. |
+| `docx_table_cell` | `docx_table_cell` | Exact table number and column number in `locator_match`; the extracted cell value is used. |
+| `html_table_row` | `html_table_row` | Exact table selector in `locator_match`; `value_selector.path` selects a column in the extracted row array. |
+| `json_path` | `json_value` | Exact `json_path_pattern`; v1 allows only the numeric array-index wildcard `[*]`. The extracted leaf value is used. |
 
-For XLSX and DOCX, the field binding can constrain the worksheet/table and column so different cells from the same logical row become distinct record fields. The engine groups them using the source's exact row locator. For JSON, values are grouped by their exact parent JSONPath, preserving the array index as record identity.
+Records are grouped within their input and source identities. CSV rows are represented by one evidence segment per row. XLSX cells are grouped by source, worksheet, and row. DOCX cells are grouped by source, table, and row. HTML table rows are grouped by source, table selector, and row. JSON leaf values are grouped by their exact parent JSONPath, retaining the array index.
 
-The extractor's typed locator is retained as supplied. The matching engine does not infer a row, column, worksheet, table, paragraph, or JSON path.
+The left and right mappings and locator types can differ. For example, the left input may be CSV while the right input is an XLSX workbook; institution and program may also use opposite column positions, or the field may come from a different named worksheet or table. The contract freezes both mappings together at approval. Neither grouping model nor field mapping can be changed during a run.
+
+If an extracted segment does not match a declared field binding, it is not guessed or silently assigned to a nearby field. Unmapped/invalid records and missing key fields remain visible as incomplete records. The engine never infers row, column, worksheet, table, or JSON path locations.
 
 ## 5. Illustrative templates
 
-`GET /matching/templates` returns two initial configurations:
+`GET /matching/templates` returns two starter templates:
 
-- `academic_thesis`: seven fields for thesis record ID, student identifier, institution, program, degree, title, and award date. The default headerless CSV columns are positions 0 through 6; the exact thesis record ID is the sample match key.
-- `legal_accountant`: five fields for professional registration number, name, registering authority, licence status, and expiry. The default headerless CSV columns are positions 0 through 4; the exact registration number is the sample match key.
+- `academic_thesis`: thesis record ID, student identifier, institution, program, degree level, thesis title, and award date. The default headerless CSV map uses columns 0–6; the sample exact key is thesis record ID.
+- `legal_accountant`: professional registration number, professional name, registering authority, licence status, and expiry date. The default headerless CSV map uses columns 0–4; the sample exact key is professional registration number.
 
-These are **illustrative starting templates**, not official university requirements, an accreditation specification, a legal accountants register, or proof that a person holds a current licence. Their mappings and keys must be reviewed against the actual source datasets before approval. A `custom` contract may be supplied with its own explicit, validated specification.
+The examples are **illustrative mappings only**. They are not an official university requirement, accreditation standard, statutory accountants register, or proof that an award or licence is valid. Users must select the authoritative source datasets and review each side's mappings and match key before approving. Custom contract specifications are supported through the same validator.
 
-The engine checks values from the supplied evidence. It does not discover whether an institution or professional register is authoritative; the operator must select and identify the source.
+The matcher reconciles records supplied to the case. It does not independently establish the authority of a university or regulator, authenticate the issuer, certify an academic award, decide whether a professional may practise, or assess professional fitness.
 
-## 6. Lifecycle and API routes
+## 6. API lifecycle
 
 | Operation | Endpoint |
 |---|---|
-| List templates | `GET /matching/templates` |
+| List illustrative templates | `GET /matching/templates` |
 | Create a draft | `POST /cases/{case_id}/matching-contracts` |
-| List contracts | `GET /cases/{case_id}/matching-contracts` |
-| List contract versions | `GET /cases/{case_id}/matching-contracts/{contract_id}/versions` |
+| List latest contracts | `GET /cases/{case_id}/matching-contracts` |
+| List versions | `GET /cases/{case_id}/matching-contracts/{contract_id}/versions` |
 | Read a version | `GET /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}` |
 | Edit a draft only | `PUT /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}` |
 | Approve and freeze | `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/approve` |
-| Create the next draft revision | `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/revisions` |
-| Execute an approved version | `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/runs` |
-| Retrieve a run | `GET /cases/{case_id}/matching-runs/{run_id}` |
+| Create a new draft revision | `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/revisions` |
+| Run an approved version | `POST /cases/{case_id}/matching-contracts/{contract_id}/versions/{contract_version_id}/runs` |
+| Retrieve a stored run | `GET /cases/{case_id}/matching-runs/{run_id}` |
 
-A run request must provide two non-overlapping lists of input IDs and an offset-aware ISO-8601 `as_of` timestamp. The IDs must belong to the same tenant and case. There is no implicit selection of “latest” inputs.
+Each run request supplies `left_input_ids`, `right_input_ids`, and an offset-aware ISO-8601 `as_of` timestamp. The selected inputs must be distinct and belong to the same tenant/case. There is no implicit choice of “latest” input.
 
-## 7. Automatic execution, no-lookahead, and replay
+## 7. Evidence binding, no-lookahead, and replay
 
-After approval, a run automatically:
+The run does not trust a client-supplied normalized value. For each declared field it:
 
-1. verifies the approved contract digest;
-2. resolves only the explicitly selected inputs;
-3. loads input, source, and evidence records visible by the supplied `as_of` cutoff;
-4. reopens and verifies each registered source and extraction artifact;
-5. applies the approved field selectors and normalizers directly to those exact extracted segments;
-6. constructs logical records and executes the exact key/cardinality rule;
-7. persists the result and its input/result hashes.
+1. loads evidence records from the selected input IDs within the tenant/case scope;
+2. checks that the input was submitted, the source was acquired, and the evidence was registered by `as_of`;
+3. reopens the original source and extraction artifacts through CEE's verified evidence service;
+4. applies the left- or right-side selector and the contract's normalizer directly to the verified extracted segment;
+5. records deterministic field-value IDs, raw and normalized values, normalizer version, source locator, artifact hashes, extraction identity, and input/output SHA-256 digests;
+6. runs the exact key and cardinality rules and seals the result.
 
-No operator has to map each row or approve each candidate after the contract is approved. The contract itself contains the mapping. Per-field derived values are run-bound and include deterministic field-value IDs, raw/normalized values, normalizer version, and input/output hashes; they are not mutable user-supplied normalization rows.
+Inputs submitted after `as_of`, source observations checked after `as_of`, and evidence registered after `as_of` are excluded. Those selected inputs are reported as not yet visible. Inputs that are visible but have no eligible evidence are reported separately. A missing source or unsupported locator is not silently replaced.
 
-Inputs submitted after `as_of`, source observations checked after `as_of`, and evidence registered after `as_of` are excluded and reported separately. A missing source or unsupported locator remains an explicit gap; it is never silently replaced.
+The input manifest binds the contract version and approval digest, engine version, mandatory full software commit SHA, explicit input IDs, separate left/right grouping types, eligible evidence/source IDs, derived field-value IDs, exact locators, original and extraction artifact hashes, normalizer versions, derived values, and `as_of`. The run ID is derived from tenant/case scope, contract version, and input-manifest SHA-256. Replaying identical source data, contract, software identity, input IDs, and cutoff returns the existing run. New evidence recorded after a prior cutoff cannot alter that prior result.
 
-The input manifest binds the tenant/case scope, approved contract version and digest, engine version, software commit when configured, explicit input IDs, evidence/source IDs, field-value IDs, exact locators, source and extraction artifact hashes, normalizer versions, values, and `as_of`. The run ID is derived from the contract version and input-manifest SHA-256. Replaying identical source data, contract, software identity, input IDs, and cutoff returns the same run. A changed artifact, field map, contract revision, input selection, or cutoff produces a different input identity and run.
+The engine does not include mutable evidence-review status in its matching snapshot. Review and audit history remain available through CEE's separate evidence-review endpoints; a later reviewer action cannot alter an earlier deterministic matching result.
 
-`software_commit_sha` is recorded when the runtime sets `CEE_SOFTWARE_COMMIT_SHA`; if absent it is explicitly null and is not proof of the build commit.
+Matching execution is blocked unless `CEE_SOFTWARE_COMMIT_SHA` is set to the full 40-character deployed Git commit SHA. The same value is stored in the run record and input manifest. The run response also includes `artifact_sha256s`, `replay_command`, and `replay_request` so the original selection and cutoff can be reproduced exactly.
 
-## 8. Evidence review and professional judgment
+## 8. Scope and limitations
 
-The evidence review state is retained as provenance metadata; it is not a per-match human approval step, and matching does not mutate review history.
+This backend vertical slice provides tenant-scoped contract lifecycle and run persistence, immutable approval digests, independent left/right source mappings, CSV/XLSX/DOCX-table/HTML-table/JSON-path grouping, deterministic exact one-to-one matching, no-lookahead, and run retrieval/replay.
 
-The result does not certify a degree, verify a licence with its issuer, establish a person's identity, determine legal status or professional fitness, or issue a fraud/audit conclusion. A record correspondence is only as authoritative as the supplied source data and the approved contract's stated mapping.
-
-## 9. Current implementation boundary
-
-This backend vertical slice provides draft/approve/revise lifecycle, frozen source field maps, CSV/XLSX/DOCX-table/HTML-table/JSON-path bindings, deterministic one-to-one matching, tenant-scoped persistence, explicit `as_of`, replay, and run retrieval. It does not yet provide a graphical contract builder, direct registry/issuer integrations, automatic source-authority verification, fuzzy matching, or complete Phase F profile-run/report orchestration.
+It does not yet provide a graphical contract builder, authoritative university/regulator connectors, automated source-authority verification, fuzzy matching, direct external registry authentication, or the broader Phase F profile-run/report orchestration. It must not be described as an academic credential verification service or professional licence certification service until those authoritative source integrations and domain acceptance tests exist.

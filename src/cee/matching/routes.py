@@ -17,7 +17,7 @@ from .repository import (
     MatchingRunConflictError,
     MatchingRunNotFoundError,
 )
-from .service import MatchingInputError, MatchingService
+from .service import MatchingConfigurationError, MatchingInputError, MatchingService
 
 
 class MatchingContractCreateRequest(BaseModel):
@@ -218,6 +218,8 @@ def build_matching_router(
             raise HTTPException(status_code=404, detail="contract or selected input not found") from exc
         except (MatchingContractStateError, MatchingRunConflictError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except MatchingConfigurationError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except MatchingInputError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except EvidenceIntegrityError as exc:

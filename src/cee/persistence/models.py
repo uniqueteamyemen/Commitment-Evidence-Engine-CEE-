@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -396,8 +397,16 @@ class MatchingContractVersionRow(Base):
             name="uq_matching_contract_version_number",
         ),
         UniqueConstraint(
-            "tenant_id", "case_id", "contract_version_id",
-            name="uq_matching_contract_version_scope",
+            "tenant_id", "case_id", "contract_id", "contract_version_id",
+            name="uq_matching_contract_version_identity",
+        ),
+        CheckConstraint(
+            "version_number >= 1",
+            name="ck_matching_contract_version_positive",
+        ),
+        CheckConstraint(
+            "lifecycle_state IN ('draft', 'approved')",
+            name="ck_matching_contract_lifecycle",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "case_id"],
@@ -406,10 +415,11 @@ class MatchingContractVersionRow(Base):
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "case_id", "parent_contract_version_id"],
+            ["tenant_id", "case_id", "contract_id", "parent_contract_version_id"],
             [
                 "matching_contract_versions.tenant_id",
                 "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
                 "matching_contract_versions.contract_version_id",
             ],
             name="fk_matching_contract_parent",
@@ -454,10 +464,11 @@ class MatchingRunRow(Base):
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "case_id", "contract_version_id"],
+            ["tenant_id", "case_id", "contract_id", "contract_version_id"],
             [
                 "matching_contract_versions.tenant_id",
                 "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
                 "matching_contract_versions.contract_version_id",
             ],
             name="fk_matching_run_contract_version",
@@ -480,7 +491,7 @@ class MatchingRunRow(Base):
     right_input_ids_json: Mapped[list] = mapped_column(JSON, nullable=False)
     as_of: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     engine_version: Mapped[str] = mapped_column(String(40), nullable=False)
-    software_commit_sha: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    software_commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
     input_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     result_json: Mapped[dict] = mapped_column(JSON, nullable=False)

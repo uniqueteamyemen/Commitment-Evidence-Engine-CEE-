@@ -44,10 +44,11 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["tenant_id", "case_id", "parent_contract_version_id"],
+            ["tenant_id", "case_id", "contract_id", "parent_contract_version_id"],
             [
                 "matching_contract_versions.tenant_id",
                 "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
                 "matching_contract_versions.contract_version_id",
             ],
             name="fk_matching_contract_parent",
@@ -58,8 +59,16 @@ def upgrade() -> None:
             name="uq_matching_contract_version_number",
         ),
         sa.UniqueConstraint(
-            "tenant_id", "case_id", "contract_version_id",
-            name="uq_matching_contract_version_scope",
+            "tenant_id", "case_id", "contract_id", "contract_version_id",
+            name="uq_matching_contract_version_identity",
+        ),
+        sa.CheckConstraint(
+            "version_number >= 1",
+            name="ck_matching_contract_version_positive",
+        ),
+        sa.CheckConstraint(
+            "lifecycle_state IN ('draft', 'approved')",
+            name="ck_matching_contract_lifecycle",
         ),
         mysql_engine="InnoDB",
         mysql_charset="utf8mb4",
@@ -82,7 +91,7 @@ def upgrade() -> None:
         sa.Column("right_input_ids_json", sa.JSON(), nullable=False),
         sa.Column("as_of", mysql.DATETIME(fsp=6), nullable=False),
         sa.Column("engine_version", sa.String(40), nullable=False),
-        sa.Column("software_commit_sha", sa.String(40), nullable=True),
+        sa.Column("software_commit_sha", sa.String(40), nullable=False),
         sa.Column("input_sha256", sa.String(64), nullable=False),
         sa.Column("result_sha256", sa.String(64), nullable=False),
         sa.Column("result_json", sa.JSON(), nullable=False),
@@ -94,10 +103,11 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["tenant_id", "case_id", "contract_version_id"],
+            ["tenant_id", "case_id", "contract_id", "contract_version_id"],
             [
                 "matching_contract_versions.tenant_id",
                 "matching_contract_versions.case_id",
+                "matching_contract_versions.contract_id",
                 "matching_contract_versions.contract_version_id",
             ],
             name="fk_matching_run_contract_version",

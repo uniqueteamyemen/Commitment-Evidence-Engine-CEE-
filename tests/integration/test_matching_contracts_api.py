@@ -49,6 +49,9 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         cls.engine.dispose()
 
     def setUp(self):
+        self.previous_software_commit_sha = os.environ.get("CEE_SOFTWARE_COMMIT_SHA")
+        self.test_commit_sha = "a" * 40
+        os.environ["CEE_SOFTWARE_COMMIT_SHA"] = self.test_commit_sha
         self.tenant_id = f"tenant-{uuid4().hex}"
         self.actor_id = f"matching-test-{uuid4().hex}"
         with self.session_factory() as session, session.begin():
@@ -72,6 +75,10 @@ class MatchingContractIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.temp_root.cleanup()
+        if self.previous_software_commit_sha is None:
+            os.environ.pop("CEE_SOFTWARE_COMMIT_SHA", None)
+        else:
+            os.environ["CEE_SOFTWARE_COMMIT_SHA"] = self.previous_software_commit_sha
 
     def create_case(self):
         response = self.client.post("/cases", json={
@@ -151,11 +158,14 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         self.assertEqual(draft["lifecycle_state"], "draft")
         self.assertFalse(draft["is_matchable"])
 
-        # The supplied data uses program before institution; the draft mapping is editable.
+        # The left source uses program before institution; the right source reverses those columns.
+        # Both maps are independently editable and are frozen together at approval.
         spec = draft["spec"]
         fields = {item["field_id"]: item for item in spec["fields"]}
-        fields["institution_code"]["source_binding"]["value_selector"]["path"] = [3]
-        fields["program_code"]["source_binding"]["value_selector"]["path"] = [2]
+        fields["institution_code"]["source_binding"]["left"]["value_selector"]["path"] = [3]
+        fields["institution_code"]["source_binding"]["right"]["value_selector"]["path"] = [2]
+        fields["program_code"]["source_binding"]["left"]["value_selector"]["path"] = [2]
+        fields["program_code"]["source_binding"]["right"]["value_selector"]["path"] = [3]
         edited = self.client.put(
             f"/cases/{case_id}/matching-contracts/{draft['contract_id']}/versions/{draft['contract_version_id']}",
             json={
@@ -165,7 +175,7 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(edited.status_code, 200, edited.text)
         self.assertEqual(
-            {item["field_id"]: item["source_binding"]["value_selector"]["path"] for item in edited.json()["contract"]["spec"]["fields"]}["institution_code"],
+            {item["field_id"]: item["source_binding"]["left"]["value_selector"]["path"] for item in edited.json()["contract"]["spec"]["fields"]}["institution_code"],
             [3],
         )
 
@@ -178,6 +188,12 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         self.assertTrue(contract["is_matchable"])
         self.assertEqual(len(contract["contract_sha256"]), 64)
         self.assertEqual(contract["spec"], edited.json()["contract"]["spec"])
+        approval_replay = self.client.post(
+            f"/cases/{case_id}/matching-contracts/{draft['contract_id']}/versions/{draft['contract_version_id']}/approve",
+        )
+        self.assertEqual(approval_replay.status_code, 200, approval_replay.text)
+        self.assertTrue(approval_replay.json()["idempotent_replay"])
+        self.assertEqual(approval_replay.json()["contract"]["contract_sha256"], contract["contract_sha256"])
         return contract
 
     def test_csv_source_to_frozen_contract_to_deterministic_match_and_replay(self):
@@ -191,8 +207,8 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         right_upload = self.upload_csv(
             case_id,
             "right-theses.csv",
-            "TH-001,STU-009,PROG-CS,UNI-01,Master,Distributed Computing,2020-06-01\n"
-            "TH-003,STU-011,PROG-CLD,UNI-03,Master,Cloud Storage,2022-03-22\n",
+            "TH-001,STU-009,UNI-01,PROG-CS,Master,Distributed Computing,2020-06-01\n"
+            "TH-003,STU-011,UNI-03,PROG-CLD,Master,Cloud Storage,2022-03-22\n",
         )
         left_extraction, left_segments = self.extract_csv(case_id, left_upload["input_id"])
         right_extraction, right_segments = self.extract_csv(case_id, right_upload["input_id"])
@@ -258,6 +274,17 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         self.assertEqual(run["status"], "completed")
         self.assertFalse(run["idempotent_replay"])
         self.assertNotEqual(run["run_id"], initial_run["run_id"])
+        self.assertEqual(run["software_commit_sha"], self.test_commit_sha)
+        self.assertEqual(run["replay_command"], f"POST {endpoint}")
+        self.assertEqual(
+            run["replay_request"],
+            {
+                "left_input_ids": [left_upload["input_id"]],
+                "right_input_ids": [right_upload["input_id"]],
+                "as_of": run["result"]["as_of"],
+            },
+        )
+        self.assertEqual(len(run["artifact_sha256s"]), 4)
         matching = run["result"]["matching"]
         self.assertEqual(matching["left_summary"]["matched"], 1)
         self.assertEqual(
@@ -298,7 +325,7 @@ class MatchingContractIntegrationTests(unittest.TestCase):
 
         title_binding = matched["left"]["field_bindings"]["thesis_title"][0]
         self.assertEqual(title_binding["raw_value"], "Distributed Systems")
-        self.assertEqual(title_binding["source_binding"]["value_selector"]["path"], [5])
+        self.assertEqual(title_binding["source_binding"]["left"]["value_selector"]["path"], [5])
         self.assertTrue(title_binding["input_sha256"])
         self.assertTrue(title_binding["output_sha256"])
         self.assertTrue(title_binding["source_artifact_sha256"])
@@ -307,6 +334,9 @@ class MatchingContractIntegrationTests(unittest.TestCase):
         fetched = self.client.get(f"/cases/{case_id}/matching-runs/{run['run_id']}")
         self.assertEqual(fetched.status_code, 200, fetched.text)
         self.assertEqual(fetched.json()["result_sha256"], run["result_sha256"])
+        self.assertEqual(fetched.json()["software_commit_sha"], self.test_commit_sha)
+        self.assertEqual(fetched.json()["artifact_sha256s"], run["artifact_sha256s"])
+        self.assertEqual(fetched.json()["replay_command"], run["replay_command"])
 
         frozen_edit = self.client.put(
             f"/cases/{case_id}/matching-contracts/{contract['contract_id']}/versions/{contract['contract_version_id']}",

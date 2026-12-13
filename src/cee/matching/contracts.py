@@ -33,115 +33,6 @@ _GROUPING_TO_KIND = {
 _GROUPING_TYPES = set(_GROUPING_TO_KIND)
 
 
-def _field(
-    field_id: str,
-    value_type: str,
-    *,
-    column: int,
-    segment_kind: str = "csv_row",
-    locator_match: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    return {
-        "field_id": field_id,
-        "value_path": field_id,
-        "value_type": value_type,
-        "normalizer_id": _NORMALIZERS[value_type],
-        "normalizer_version": NORMALIZER_VERSION,
-        "source_binding": {
-            "segment_kind": segment_kind,
-            "locator_match": locator_match or {},
-            "value_selector": {"path": [column]} if segment_kind in {"csv_row", "html_table_row"} else None,
-        },
-    }
-
-
-def _template_spec(template_id: str, *, locator_type: str = "csv_row") -> dict[str, Any]:
-    if locator_type != "csv_row":
-        raise ValueError("built-in templates default to CSV row inputs; other formats require explicit draft mapping")
-
-    if template_id == "academic_thesis":
-        fields = [
-            _field("thesis_record_id", "identifier", column=0),
-            _field("student_identifier", "identifier", column=1),
-            _field("institution_code", "identifier", column=2),
-            _field("program_code", "identifier", column=3),
-            _field("degree_level", "identifier", column=4),
-            _field("thesis_title", "identifier", column=5),
-            _field("award_date", "date", column=6),
-        ]
-        keys = ["thesis_record_id"]
-        display = [item["field_id"] for item in fields if item["field_id"] not in keys]
-    elif template_id == "legal_accountant":
-        fields = [
-            _field("professional_registration_number", "identifier", column=0),
-            _field("professional_name", "identifier", column=1),
-            _field("registering_authority", "identifier", column=2),
-            _field("license_status", "identifier", column=3),
-            _field("license_expiry", "date", column=4),
-        ]
-        keys = ["professional_registration_number"]
-        display = [item["field_id"] for item in fields if item["field_id"] not in keys]
-    else:
-        raise ValueError(f"unsupported matching template: {template_id}")
-
-    return {
-        "schema_version": MATCH_CONTRACT_SCHEMA,
-        "template_id": template_id,
-        "record_grouping": {"locator_type": locator_type},
-        "fields": fields,
-        "matching": {"mode": "all_exact", "cardinality": "one_to_one", "keys": keys},
-        "display_fields": display,
-    }
-
-
-_TEMPLATES: dict[str, dict[str, Any]] = {
-    "academic_thesis": {
-        "template_id": "academic_thesis",
-        "name": "Academic thesis record matching",
-        "description": (
-            "Match thesis records using an exact thesis-record identifier. The initial CSV mapping "
-            "assumes a headerless seven-column file; every field-to-column mapping is editable in draft."
-        ),
-        "limitations": [
-            "Illustrative configuration only; not a university, ministry, or accreditation standard.",
-            "The engine compares supplied records; it does not certify a thesis, author, degree, or institution.",
-            "Default column positions assume: record ID, student ID, institution, program, degree, title, award date.",
-            "Select and verify an authoritative issuing source before approval; the template does not authenticate a source.",
-        ],
-        "suggested_grouping_types": ["csv_row", "xlsx_cell", "docx_table_cell", "html_table_row", "json_path"],
-        "spec": _template_spec("academic_thesis"),
-    },
-    "legal_accountant": {
-        "template_id": "legal_accountant",
-        "name": "Legally certified accountant record matching",
-        "description": (
-            "Match accountant-register records using an exact professional registration number. "
-            "The initial CSV mapping assumes a headerless five-column file and is editable in draft."
-        ),
-        "limitations": [
-            "Illustrative configuration only; not an authoritative licensing or statutory-register rule.",
-            "The engine does not determine legal qualification, active practice rights, or professional fitness.",
-            "Default column positions assume: registration number, name, registering authority, licence status, expiry date.",
-            "Select and verify an authoritative professional register before approval; the template does not authenticate a source.",
-        ],
-        "suggested_grouping_types": ["csv_row", "xlsx_cell", "docx_table_cell", "html_table_row", "json_path"],
-        "spec": _template_spec("legal_accountant"),
-    },
-}
-
-
-def get_matching_templates() -> tuple[dict[str, Any], ...]:
-    """Return isolated copies of illustrative built-in template definitions."""
-    return tuple(deepcopy(_TEMPLATES[key]) for key in sorted(_TEMPLATES))
-
-
-def get_matching_template(template_id: str) -> dict[str, Any]:
-    try:
-        return deepcopy(_TEMPLATES[template_id])
-    except KeyError as exc:
-        raise ValueError(f"unknown matching template: {template_id}") from exc
-
-
 def validate_source_selector(selector: Any) -> dict[str, list[str | int]] | None:
     """Validate an explicit, non-executable path into an extracted JSON value."""
     if selector is None:
@@ -186,14 +77,146 @@ def resolve_source_selector(raw_value: Any, selector: Any) -> Any:
         raise ValueError("selected source value is not canonical JSON") from exc
 
 
+def source_binding_matches(
+    *,
+    locator_type: str,
+    locator: dict[str, Any],
+    segment_kind: str,
+    source_binding: dict[str, Any],
+) -> bool:
+    """Check an extracted segment against one frozen side-specific source binding."""
+    if segment_kind != source_binding["segment_kind"]:
+        return False
+    selector = source_binding["locator_match"]
+    if locator_type == "json_path":
+        pattern = selector["json_path_pattern"]
+        compiled = re.compile(re.escape(pattern).replace(re.escape("[*]"), r"\[\d+\]"))
+        return compiled.fullmatch(locator.get("json_path", "")) is not None
+    return all(locator.get(key) == value for key, value in selector.items())
+
+
+def _field(
+    field_id: str,
+    value_type: str,
+    *,
+    column: int,
+    segment_kind: str = "csv_row",
+    locator_match: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    binding = {
+        "segment_kind": segment_kind,
+        "locator_match": locator_match or {},
+        "value_selector": {"path": [column]} if segment_kind in {"csv_row", "html_table_row"} else None,
+    }
+    return {
+        "field_id": field_id,
+        "value_path": field_id,
+        "value_type": value_type,
+        "normalizer_id": _NORMALIZERS[value_type],
+        "normalizer_version": NORMALIZER_VERSION,
+        "source_binding": {
+            "left": deepcopy(binding),
+            "right": deepcopy(binding),
+        },
+    }
+
+
+def _template_spec(template_id: str, *, locator_type: str = "csv_row") -> dict[str, Any]:
+    if locator_type != "csv_row":
+        raise ValueError("built-in templates default to CSV row inputs; other formats require explicit draft mapping")
+
+    if template_id == "academic_thesis":
+        fields = [
+            _field("thesis_record_id", "identifier", column=0),
+            _field("student_identifier", "identifier", column=1),
+            _field("institution_code", "identifier", column=2),
+            _field("program_code", "identifier", column=3),
+            _field("degree_level", "identifier", column=4),
+            _field("thesis_title", "identifier", column=5),
+            _field("award_date", "date", column=6),
+        ]
+        keys = ["thesis_record_id"]
+        display = [item["field_id"] for item in fields if item["field_id"] not in keys]
+    elif template_id == "legal_accountant":
+        fields = [
+            _field("professional_registration_number", "identifier", column=0),
+            _field("professional_name", "identifier", column=1),
+            _field("registering_authority", "identifier", column=2),
+            _field("license_status", "identifier", column=3),
+            _field("license_expiry", "date", column=4),
+        ]
+        keys = ["professional_registration_number"]
+        display = [item["field_id"] for item in fields if item["field_id"] not in keys]
+    else:
+        raise ValueError(f"unsupported matching template: {template_id}")
+
+    return {
+        "schema_version": MATCH_CONTRACT_SCHEMA,
+        "template_id": template_id,
+        "record_grouping": {"left": locator_type, "right": locator_type},
+        "fields": fields,
+        "matching": {"mode": "all_exact", "cardinality": "one_to_one", "keys": keys},
+        "display_fields": display,
+    }
+
+
+_TEMPLATES: dict[str, dict[str, Any]] = {
+    "academic_thesis": {
+        "template_id": "academic_thesis",
+        "name": "Academic thesis record matching",
+        "description": (
+            "Match thesis records using an exact thesis-record identifier. The initial CSV mapping "
+            "assumes a headerless seven-column file; left and right field-to-column mappings can be edited independently in draft."
+        ),
+        "limitations": [
+            "Illustrative configuration only; not a university, ministry, or accreditation standard.",
+            "The engine compares supplied records; it does not certify a thesis, author, degree, or institution.",
+            "Default column positions assume: record ID, student ID, institution, program, degree, title, award date.",
+            "Select and verify an authoritative issuing source before approval; the template does not authenticate a source.",
+        ],
+        "suggested_grouping_types": ["csv_row", "xlsx_cell", "docx_table_cell", "html_table_row", "json_path"],
+        "spec": _template_spec("academic_thesis"),
+    },
+    "legal_accountant": {
+        "template_id": "legal_accountant",
+        "name": "Legally certified accountant record matching",
+        "description": (
+            "Match accountant-register records using an exact professional registration number. "
+            "The initial CSV mapping assumes a headerless five-column file; left and right field-to-column mappings can be edited independently in draft."
+        ),
+        "limitations": [
+            "Illustrative configuration only; not an authoritative licensing or statutory-register rule.",
+            "The engine does not determine legal qualification, active practice rights, or professional fitness.",
+            "Default column positions assume: registration number, name, registering authority, licence status, expiry date.",
+            "Select and verify an authoritative professional register before approval; the template does not authenticate a source.",
+        ],
+        "suggested_grouping_types": ["csv_row", "xlsx_cell", "docx_table_cell", "html_table_row", "json_path"],
+        "spec": _template_spec("legal_accountant"),
+    },
+}
+
+
+def get_matching_templates() -> tuple[dict[str, Any], ...]:
+    """Return isolated copies of illustrative built-in template definitions."""
+    return tuple(deepcopy(_TEMPLATES[key]) for key in sorted(_TEMPLATES))
+
+
+def get_matching_template(template_id: str) -> dict[str, Any]:
+    try:
+        return deepcopy(_TEMPLATES[template_id])
+    except KeyError as exc:
+        raise ValueError(f"unknown matching template: {template_id}") from exc
+
+
 def _validate_locator_match(
     locator_type: str,
     value: Any,
     *,
     field_id: str,
+    side: str,
 ) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError(f"{field_id}.source_binding.locator_match must be an object")
+        raise ValueError(f"{field_id}.source_binding.{side}.locator_match must be an object")
     if locator_type == "csv_row":
         if value:
             raise ValueError("csv_row locator_match must be empty; source selection uses value_selector")
@@ -223,14 +246,49 @@ def _validate_locator_match(
         pattern = value["json_path_pattern"]
         if not isinstance(pattern, str) or not pattern.startswith("$") or len(pattern) > 1024:
             raise ValueError("json_path_pattern must be a bounded JSONPath string starting with '$'")
-        # Only a numeric array-index wildcard is supported in v1.
         if "*" in pattern.replace("[*]", ""):
             raise ValueError("JSONPath wildcard must use the exact [*] array-index form")
         re.compile(re.escape(pattern).replace(re.escape("[*]"), r"\[\d+\]"))
     try:
         return json.loads(canonical_bytes(value).decode("utf-8"))
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_id}.source_binding.locator_match must be canonical JSON") from exc
+        raise ValueError(f"{field_id}.source_binding.{side}.locator_match must be canonical JSON") from exc
+
+
+def _validate_side_binding(
+    *,
+    locator_type: str,
+    expected_kind: str,
+    field_id: str,
+    side: str,
+    binding: Any,
+) -> dict[str, Any]:
+    if not isinstance(binding, dict) or set(binding) != {"segment_kind", "locator_match", "value_selector"}:
+        raise ValueError(
+            f"{field_id}.source_binding.{side} must contain segment_kind, locator_match, and value_selector"
+        )
+    if binding["segment_kind"] != expected_kind:
+        raise ValueError(
+            f"{field_id}.source_binding.{side}.segment_kind must be {expected_kind!r} for {locator_type}"
+        )
+    locator_match = _validate_locator_match(
+        locator_type,
+        binding["locator_match"],
+        field_id=field_id,
+        side=side,
+    )
+    selector = validate_source_selector(binding["value_selector"])
+    if locator_type in {"csv_row", "html_table_row"} and selector is None:
+        raise ValueError(f"{field_id}.source_binding.{side}.value_selector is required for row-based arrays")
+    if locator_type in {"xlsx_cell", "docx_table_cell", "json_path"} and selector is not None:
+        raise ValueError(f"{field_id}.source_binding.{side}.value_selector must be null for scalar segments")
+    if locator_type in {"xlsx_cell", "docx_table_cell", "html_table_row"} and not locator_match:
+        raise ValueError(f"{field_id}.source_binding.{side}.locator_match must identify the field's source position")
+    return {
+        "segment_kind": expected_kind,
+        "locator_match": locator_match,
+        "value_selector": selector,
+    }
 
 
 def validate_contract_spec(spec: Any) -> dict[str, Any]:
@@ -248,7 +306,7 @@ def validate_contract_spec(spec: Any) -> dict[str, Any]:
     }
     if set(spec) != required_top:
         missing = sorted(required_top - set(spec))
-        extra = sorted(set(spec) - required_top)
+        extra = sorted(set(spec) - set(required_top))
         raise ValueError(f"contract spec fields mismatch; missing={missing}, extra={extra}")
 
     if spec["schema_version"] != MATCH_CONTRACT_SCHEMA:
@@ -258,12 +316,18 @@ def validate_contract_spec(spec: Any) -> dict[str, Any]:
         raise ValueError("template_id must be academic_thesis, legal_accountant, or custom")
 
     grouping = spec["record_grouping"]
-    if not isinstance(grouping, dict) or set(grouping) != {"locator_type"}:
-        raise ValueError("record_grouping must contain only locator_type")
-    locator_type = grouping["locator_type"]
-    if not isinstance(locator_type, str) or locator_type not in _GROUPING_TYPES:
-        raise ValueError(f"locator_type must be one of: {', '.join(sorted(_GROUPING_TYPES))}")
-    expected_kind = _GROUPING_TO_KIND[locator_type]
+    if not isinstance(grouping, dict) or set(grouping) != {"left", "right"}:
+        raise ValueError("record_grouping must contain independent left and right locator types")
+    locator_types = {}
+    expected_kinds = {}
+    for side in ("left", "right"):
+        locator_type = grouping[side]
+        if not isinstance(locator_type, str) or locator_type not in _GROUPING_TYPES:
+            raise ValueError(
+                f"record_grouping.{side} must be one of: {', '.join(sorted(_GROUPING_TYPES))}"
+            )
+        locator_types[side] = locator_type
+        expected_kinds[side] = _GROUPING_TO_KIND[locator_type]
 
     fields = spec["fields"]
     if not isinstance(fields, list) or not 1 <= len(fields) <= 100:
@@ -304,28 +368,9 @@ def validate_contract_spec(spec: Any) -> dict[str, Any]:
                 f"normalizer_version for {field_id} is unsupported; installed version is {NORMALIZER_VERSION}"
             )
 
-        binding = field["source_binding"]
-        if not isinstance(binding, dict) or set(binding) != {"segment_kind", "locator_match", "value_selector"}:
-            raise ValueError(
-                f"{field_id}.source_binding must contain segment_kind, locator_match, and value_selector"
-            )
-        if binding["segment_kind"] != expected_kind:
-            raise ValueError(
-                f"{field_id}.source_binding.segment_kind must be {expected_kind!r} for {locator_type}"
-            )
-        locator_match = _validate_locator_match(
-            locator_type,
-            binding["locator_match"],
-            field_id=field_id,
-        )
-        selector = validate_source_selector(binding["value_selector"])
-        if locator_type in {"csv_row", "html_table_row"} and selector is None:
-            raise ValueError(f"{field_id}.source_binding.value_selector is required for row-based arrays")
-        if locator_type in {"xlsx_cell", "docx_table_cell", "json_path"} and selector is not None:
-            raise ValueError(f"{field_id}.source_binding.value_selector must be null for scalar segments")
-        if locator_type in {"xlsx_cell", "docx_table_cell", "html_table_row"} and not locator_match:
-            raise ValueError(f"{field_id}.source_binding.locator_match must identify the field's source position")
-
+        source_binding = field["source_binding"]
+        if not isinstance(source_binding, dict) or set(source_binding) != {"left", "right"}:
+            raise ValueError(f"{field_id}.source_binding must contain independent left and right mappings")
         copied_fields.append({
             "field_id": field_id,
             "value_path": value_path,
@@ -333,9 +378,14 @@ def validate_contract_spec(spec: Any) -> dict[str, Any]:
             "normalizer_id": field["normalizer_id"],
             "normalizer_version": field["normalizer_version"],
             "source_binding": {
-                "segment_kind": expected_kind,
-                "locator_match": locator_match,
-                "value_selector": selector,
+                side: _validate_side_binding(
+                    locator_type=locator_types[side],
+                    expected_kind=expected_kinds[side],
+                    field_id=field_id,
+                    side=side,
+                    binding=source_binding[side],
+                )
+                for side in ("left", "right")
             },
         })
 
@@ -365,7 +415,7 @@ def validate_contract_spec(spec: Any) -> dict[str, Any]:
     copied = {
         "schema_version": MATCH_CONTRACT_SCHEMA,
         "template_id": template_id,
-        "record_grouping": {"locator_type": locator_type},
+        "record_grouping": locator_types,
         "fields": copied_fields,
         "matching": {"mode": "all_exact", "cardinality": "one_to_one", "keys": list(keys)},
         "display_fields": list(display_fields),

@@ -86,8 +86,9 @@ def _build_records(
     rows: Iterable[dict[str, Any]],
     *,
     spec: dict[str, Any],
+    side: str,
 ) -> list[dict[str, Any]]:
-    locator_type = spec["record_grouping"]["locator_type"]
+    locator_type = spec["record_grouping"][side]
     field_defs = spec["fields"]
     field_by_path = {item["value_path"]: item for item in field_defs}
     grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
@@ -310,8 +311,8 @@ def execute_matching(
     right_rows: Iterable[dict[str, Any]],
 ) -> dict[str, Any]:
     """Match verified source-bound field values using all declared keys exactly."""
-    left = _build_records(left_rows, spec=spec)
-    right = _build_records(right_rows, spec=spec)
+    left = _build_records(left_rows, spec=spec, side="left")
+    right = _build_records(right_rows, spec=spec, side="right")
     right_by_key: dict[bytes, list[dict[str, Any]]] = defaultdict(list)
     left_by_key: dict[bytes, list[dict[str, Any]]] = defaultdict(list)
 
@@ -402,7 +403,8 @@ def execute_matching(
         "engine_version": MATCHING_ENGINE_VERSION,
         "matching_mode": spec["matching"]["mode"],
         "cardinality": spec["matching"]["cardinality"],
-        "locator_type": spec["record_grouping"]["locator_type"],
+        "left_locator_type": spec["record_grouping"]["left"],
+        "right_locator_type": spec["record_grouping"]["right"],
         "left_summary": counts(left_results, "status"),
         "right_summary": counts(right_results, "status"),
         "left_records": left_results,
