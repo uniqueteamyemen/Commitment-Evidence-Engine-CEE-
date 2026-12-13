@@ -11,6 +11,7 @@ from ..extraction.models import EXTRACTION_RESULT_MEDIA_TYPE
 from ..extraction.repository import ExtractionRepository
 from ..persistence.models import EvidenceRecordRow
 from ..schema import canonical_bytes
+from .normalization import NORMALIZATION_CONTRACT, normalize_typed_value
 from .repository import EvidenceRepository
 
 
@@ -418,6 +419,251 @@ class EvidenceService:
             "evidence": self._row_dict(row),
             "review_event": self._review_event_dict(event),
             "idempotent_replay": idempotent_replay,
+        }
+
+    @staticmethod
+    def _canonical_values_equal(left: Any, right: Any) -> bool:
+        try:
+            return canonical_bytes(left) == canonical_bytes(right)
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _normalization_row_dict(row: Any) -> dict[str, Any]:
+        return {
+            "normalization_id": row.normalization_id,
+            "case_id": row.case_id,
+            "evidence_id": row.evidence_id,
+            "value_path": row.value_path,
+            "value_type": row.value_type,
+            "normalizer_id": row.normalizer_id,
+            "normalizer_version": row.normalizer_version,
+            "raw_value": row.raw_value_json,
+            "normalized_value": row.normalized_value_json,
+            "input_sha256": row.input_sha256,
+            "output_sha256": row.output_sha256,
+            "source_locator": row.source_locator_json,
+            "provenance": row.provenance_json,
+            "created_at": row.created_at,
+        }
+
+    def _load_evidence_segment(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+    ) -> tuple[EvidenceRecordRow, dict[str, Any], Any]:
+        """Reload the verified extraction and return the exact value linked by E."""
+        evidence = self.repository.get_for_case(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        provenance = evidence.provenance_json
+        if not isinstance(provenance, dict):
+            raise EvidenceIntegrityError("Evidence provenance is not a JSON object.")
+        source_details = provenance.get("source")
+        extraction_details = provenance.get("extraction")
+        segment_details = provenance.get("segment")
+        if not all(isinstance(item, dict) for item in (source_details, extraction_details, segment_details)):
+            raise EvidenceIntegrityError("Evidence provenance is missing source, extraction, or segment identity.")
+
+        source_id = self._required_text(source_details.get("source_id"), "evidence source ID")
+        extraction_id = self._required_text(extraction_details.get("extraction_id"), "evidence extraction ID")
+        segment_id = self._required_text(segment_details.get("segment_id"), "evidence segment ID")
+        source_observation = self.extraction_repository.get_source_observation_by_id(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            source_observation_id=source_id,
+        )
+        if source_observation is None:
+            raise EvidenceIntegrityError("Evidence source observation is missing or no longer acquired.")
+
+        context = self._load_extraction(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            input_id=source_observation.input_id,
+            extraction_id=extraction_id,
+        )
+        expected_extractor = context["document"]["extractor"]
+        expected_runtime = expected_extractor.get("runtime_dependencies", [])
+        if (
+            evidence.source_id != context["source_id"]
+            or evidence.artifact_id != context["extraction_artifact"].artifact_id
+            or source_details.get("source_id") != context["source_id"]
+            or source_details.get("source_kind") != context["source_observation"].source_kind
+            or source_details.get("artifact_id") != context["source_artifact"].artifact_id
+            or source_details.get("artifact_sha256") != context["source_artifact"].artifact_sha256
+            or extraction_details.get("extraction_id") != context["extraction_id"]
+            or extraction_details.get("extraction_observation_id") != context["extraction_observation"].source_id
+            or extraction_details.get("contract_version") != context["document"].get("contract_version")
+            or extraction_details.get("artifact_id") != context["extraction_artifact"].artifact_id
+            or extraction_details.get("artifact_sha256") != context["extraction_artifact"].artifact_sha256
+            or extraction_details.get("parent_artifact_id") != context["source_artifact"].artifact_id
+            or extraction_details.get("extractor_id") != expected_extractor.get("id")
+            or extraction_details.get("extractor_code_version") != expected_extractor.get("code_version")
+            or extraction_details.get("extractor_version") != expected_extractor.get("version")
+            or not self._canonical_values_equal(extraction_details.get("runtime_dependencies"), expected_runtime)
+        ):
+            raise EvidenceIntegrityError("Evidence provenance no longer matches the verified extraction lineage.")
+
+        matches = [
+            item for item in context["segments"]
+            if isinstance(item, dict) and item.get("segment_id") == segment_id
+        ]
+        if len(matches) != 1:
+            raise EvidenceIntegrityError("Evidence segment is absent or duplicated in its extraction package.")
+        segment = matches[0]
+        locator = evidence.locator_json
+        if (
+            not isinstance(locator, dict)
+            or segment.get("locator_type") != locator.get("locator_type")
+            or not self._canonical_values_equal(segment.get("locator"), locator.get("locator"))
+            or segment.get("kind") != segment_details.get("kind")
+            or not self._canonical_values_equal(segment.get("metadata", {}), segment_details.get("metadata", {}))
+        ):
+            raise EvidenceIntegrityError("Evidence locator or segment kind differs from the immutable extraction package.")
+
+        try:
+            raw_value = json.loads(canonical_bytes(segment.get("value")).decode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise EvidenceIntegrityError("Extracted segment value is not canonical JSON.") from exc
+        return evidence, segment, raw_value
+
+    def inspect_evidence(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+    ) -> dict[str, Any]:
+        """Return one evidence record and its source-verified extracted segment."""
+        evidence, segment, _raw_value = self._load_evidence_segment(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        provenance = evidence.provenance_json
+        return {
+            "evidence": self._row_dict(evidence),
+            "segment": segment,
+            "source": provenance["source"],
+            "extraction": provenance["extraction"],
+        }
+
+    def normalize_evidence_value(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        value_path: str,
+        value_type: str,
+    ) -> dict[str, Any]:
+        """Normalize only the actual segment value recovered from its verified extraction."""
+        if not isinstance(value_path, str) or not value_path.strip():
+            raise ValueError("value_path must be a non-empty string")
+        value_path = value_path.strip()
+        if len(value_path) > 512:
+            raise ValueError("value_path must not exceed 512 characters")
+
+        evidence, segment, raw_value = self._load_evidence_segment(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+        )
+        normalized = normalize_typed_value(value_type, raw_value)
+        raw_json = normalized["raw_value"]
+        normalized_json = normalized["normalized_value"]
+        input_sha256 = hashlib.sha256(canonical_bytes(raw_json)).hexdigest()
+        output_sha256 = hashlib.sha256(canonical_bytes(normalized_json)).hexdigest()
+        identity = {
+            "contract": NORMALIZATION_CONTRACT,
+            "tenant_id": tenant_id,
+            "case_id": case_id,
+            "evidence_id": evidence_id,
+            "segment_id": segment["segment_id"],
+            "value_path": value_path,
+            "value_type": value_type,
+            "normalizer_id": normalized["normalizer_id"],
+            "normalizer_version": normalized["normalizer_version"],
+            "input_sha256": input_sha256,
+        }
+        normalization_id = "norm-" + hashlib.sha256(canonical_bytes(identity)).hexdigest()[:59]
+        provenance_json = {
+            "contract": NORMALIZATION_CONTRACT,
+            "normalizer_id": normalized["normalizer_id"],
+            "normalizer_version": normalized["normalizer_version"],
+            "transformations": normalized["transformations"],
+            "assumptions": [],
+            "source_evidence_id": evidence_id,
+            "source_id": evidence.source_id,
+            "extraction_id": evidence.provenance_json["extraction"]["extraction_id"],
+            "evidence_provenance": evidence.provenance_json,
+            "source_locator": evidence.locator_json,
+            "segment_kind": segment["kind"],
+            "input_sha256": input_sha256,
+            "output_sha256": output_sha256,
+        }
+        row, replay = self.repository.create_normalization(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            normalization_id=normalization_id,
+            value_path=value_path,
+            value_type=value_type,
+            normalizer_id=normalized["normalizer_id"],
+            normalizer_version=normalized["normalizer_version"],
+            raw_value_json=raw_json,
+            normalized_value_json=normalized_json,
+            input_sha256=input_sha256,
+            output_sha256=output_sha256,
+            source_locator_json=evidence.locator_json,
+            provenance_json=provenance_json,
+        )
+        return {
+            "normalization": self._normalization_row_dict(row),
+            "idempotent_replay": replay,
+        }
+
+    def list_normalizations(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        value_path: str | None = None,
+        value_type: str | None = None,
+    ) -> dict[str, Any]:
+        if value_path is not None and (not value_path.strip() or len(value_path) > 512):
+            raise ValueError("value_path must contain 1-512 characters")
+        if value_type is not None and (
+            not isinstance(value_type, str)
+            or value_type not in {
+                "date", "datetime", "quantity", "currency", "identifier", "party", "event"
+            }
+        ):
+            raise ValueError("unsupported value_type filter")
+        rows, total = self.repository.list_normalizations_for_evidence(
+            tenant_id=tenant_id,
+            case_id=case_id,
+            evidence_id=evidence_id,
+            limit=limit,
+            offset=offset,
+            value_path=value_path.strip() if value_path is not None else None,
+            value_type=value_type,
+        )
+        return {
+            "case_id": case_id,
+            "evidence_id": evidence_id,
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "results": [self._normalization_row_dict(row) for row in rows],
         }
 
     def list_review_events(

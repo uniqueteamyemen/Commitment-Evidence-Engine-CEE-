@@ -16,7 +16,7 @@ from cee.api import RequestContext, create_app
 from cee.jobs.worker import JobHandlerRegistry, JobWorker
 from cee.runtime.contracts import JobStage
 from cee.persistence.database import build_engine, build_session_factory
-from cee.persistence.models import ArtifactRow, EvidenceRecordRow, ReviewEventRow, SourceObservationRow, TenantRow
+from cee.persistence.models import ArtifactRow, EvidenceNormalizationRow, EvidenceRecordRow, ReviewEventRow, SourceObservationRow, TenantRow
 from cee.storage import LocalFilesystemArtifactStorage
 
 
@@ -279,6 +279,29 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+    def test_evidence_inspection_returns_verified_segment_and_lineage(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+
+        response = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}/inspection"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+
+        self.assertEqual(result["evidence"]["evidence_id"], evidence["evidence_id"])
+        self.assertEqual(result["evidence"]["review_state"], "pending")
+        self.assertEqual(result["segment"]["segment_id"], evidence["locator"]["segment_id"])
+        self.assertEqual(result["segment"]["value"], "First line of evidence.")
+        self.assertEqual(result["segment"]["locator_type"], evidence["locator"]["locator_type"])
+        self.assertEqual(result["segment"]["locator"], evidence["locator"]["locator"])
+        self.assertEqual(result["source"]["source_id"], evidence["source_id"])
+        self.assertEqual(result["source"]["artifact_id"], evidence["provenance"]["source"]["artifact_id"])
+        self.assertEqual(result["source"]["artifact_sha256"], evidence["provenance"]["source"]["artifact_sha256"])
+        self.assertEqual(result["extraction"]["extraction_id"], evidence["provenance"]["extraction"]["extraction_id"])
+        self.assertEqual(result["extraction"]["artifact_id"], evidence["artifact_id"])
+        self.assertEqual(result["extraction"]["artifact_sha256"], evidence["provenance"]["extraction"]["artifact_sha256"])
+
     def test_review_decision_updates_pending_state_and_appends_audit_event(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
@@ -398,6 +421,143 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(history.json()["total"], 1)
         self.assertEqual(history.json()["results"][0]["decision"]["payload"], assessment)
 
+    def test_versioned_normalization_uses_verified_extracted_value_and_source_anchor(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
+        request = {
+            "value_path": "document.first_line",
+            "value_type": "identifier",
+        }
+
+        # An API caller cannot replace the value contained in the evidence.
+        forged = self.client.post(endpoint, json={
+            **request,
+            "raw_value": "A caller-supplied value not present in the source.",
+        })
+        self.assertEqual(forged.status_code, 422)
+
+        first = self.client.post(endpoint, json=request)
+        self.assertEqual(first.status_code, 201, first.text)
+        record = first.json()["normalization"]
+        self.assertFalse(first.json()["idempotent_replay"])
+        self.assertEqual(record["raw_value"], "First line of evidence.")
+        self.assertEqual(
+            record["normalized_value"],
+            {"value": "First line of evidence.", "case_sensitive": True},
+        )
+        self.assertEqual(record["normalizer_id"], "cee.identifier")
+        self.assertEqual(record["normalizer_version"], "1.0.0")
+        self.assertEqual(record["source_locator"], evidence["locator"])
+        self.assertEqual(record["provenance"]["source_locator"], evidence["locator"])
+        self.assertEqual(record["provenance"]["source_evidence_id"], evidence["evidence_id"])
+        self.assertEqual(record["provenance"]["source_id"], evidence["source_id"])
+        self.assertEqual(
+            record["provenance"]["evidence_provenance"],
+            evidence["provenance"],
+        )
+        self.assertEqual(record["provenance"]["assumptions"], [])
+        self.assertEqual(len(record["input_sha256"]), 64)
+        self.assertEqual(len(record["output_sha256"]), 64)
+
+        replay = self.client.post(endpoint, json=request)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["idempotent_replay"])
+        self.assertEqual(
+            replay.json()["normalization"]["normalization_id"],
+            record["normalization_id"],
+        )
+
+        listing = self.client.get(
+            endpoint + "?value_path=document.first_line&value_type=identifier"
+        )
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json()["total"], 1)
+        self.assertEqual(
+            listing.json()["results"][0]["normalization_id"],
+            record["normalization_id"],
+        )
+
+        with self.session_factory() as session:
+            rows = list(session.execute(
+                select(EvidenceNormalizationRow).where(
+                    EvidenceNormalizationRow.tenant_id == self.tenant_id,
+                    EvidenceNormalizationRow.case_id == case_id,
+                    EvidenceNormalizationRow.evidence_id == evidence["evidence_id"],
+                )
+            ).scalars().all())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].raw_value_json, "First line of evidence.")
+        current_evidence = self.client.get(
+            f"/cases/{case_id}/evidence/{evidence['evidence_id']}"
+        )
+        self.assertEqual(current_evidence.json()["review_state"], "pending")
+
+    def test_invalid_normalization_is_rejected_and_tenant_scoped(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
+
+        invalid_date = self.client.post(endpoint, json={
+            "value_path": "document.first_line",
+            "value_type": "date",
+        })
+        self.assertEqual(invalid_date.status_code, 422)
+
+        structured_type_mismatch = self.client.post(endpoint, json={
+            "value_path": "delivery.actual_quantity",
+            "value_type": "quantity",
+        })
+        self.assertEqual(structured_type_mismatch.status_code, 422)
+
+        other_root = tempfile.TemporaryDirectory(prefix="cee-other-normalization-")
+        other = TestClient(create_app(
+            session_factory=self.session_factory,
+            storage=LocalFilesystemArtifactStorage(other_root.name),
+            context_provider=lambda: RequestContext(
+                tenant_id=f"tenant-{uuid4().hex}", actor_id="foreign-normalizer",
+            ),
+        ))
+        try:
+            self.assertEqual(other.get(endpoint).status_code, 404)
+            denied = other.post(endpoint, json={
+                "value_path": "document.first_line",
+                "value_type": "identifier",
+            })
+            self.assertEqual(denied.status_code, 404)
+        finally:
+            other.close()
+            other_root.cleanup()
+
+        listing = self.client.get(endpoint)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json()["total"], 0)
+
+    def test_normalization_refuses_tampered_extraction_artifact(self):
+        case_id = self.create_case()
+        evidence = self.create_pending_evidence(case_id)
+        with self.session_factory() as session:
+            artifact = session.execute(
+                select(ArtifactRow).where(
+                    ArtifactRow.tenant_id == self.tenant_id,
+                    ArtifactRow.case_id == case_id,
+                    ArtifactRow.artifact_id == evidence["artifact_id"],
+                )
+            ).scalar_one()
+            storage_key = artifact.storage_key
+
+        self.storage.put(storage_key, io.BytesIO(b"tampered extraction package"))
+        endpoint = f"/cases/{case_id}/evidence/{evidence['evidence_id']}/normalizations"
+        response = self.client.post(endpoint, json={
+            "value_path": "document.first_line",
+            "value_type": "identifier",
+        })
+        self.assertEqual(response.status_code, 500, response.text)
+
+        history = self.client.get(endpoint)
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()["total"], 0)
+
     def test_concurrent_review_decisions_append_exactly_one_event(self):
         case_id = self.create_case()
         evidence = self.create_pending_evidence(case_id)
@@ -474,8 +634,10 @@ class EvidenceRegistryIntegrationTests(unittest.TestCase):
                 json={"action": "accept", "reason": "Cross-tenant attempt."},
             )
             denied_history = other.get(endpoint + "/review-events")
+            denied_inspection = other.get(endpoint + "/inspection")
             self.assertEqual(denied_decision.status_code, 404)
             self.assertEqual(denied_history.status_code, 404)
+            self.assertEqual(denied_inspection.status_code, 404)
         finally:
             other.close()
             other_root.cleanup()

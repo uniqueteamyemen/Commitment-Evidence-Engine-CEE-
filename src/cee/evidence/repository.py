@@ -9,7 +9,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from ..persistence.models import CaseRow, EvidenceRecordRow, ReviewEventRow
+from ..persistence.models import CaseRow, EvidenceNormalizationRow, EvidenceRecordRow, ReviewEventRow
 from ..schema import canonical_bytes
 
 
@@ -27,6 +27,10 @@ class EvidenceConflictError(RuntimeError):
 
 class EvidenceAlreadyReviewedError(RuntimeError):
     """The evidence record already has a decision and cannot be reviewed again."""
+
+
+class EvidenceNormalizationConflictError(RuntimeError):
+    """A deterministic normalization identity was reused for different content."""
 
 
 class EvidenceRepository:
@@ -190,6 +194,176 @@ class EvidenceRepository:
             if row is None:
                 raise EvidenceNotFoundError(evidence_id)
             return row
+
+    @staticmethod
+    def _same_normalization(row: EvidenceNormalizationRow, **expected: Any) -> bool:
+        scalar_fields = (
+            "normalization_id", "value_path", "value_type", "normalizer_id",
+            "normalizer_version", "input_sha256", "output_sha256",
+        )
+        if any(getattr(row, name) != expected[name] for name in scalar_fields):
+            return False
+        json_fields = (
+            "raw_value_json", "normalized_value_json", "source_locator_json",
+            "provenance_json",
+        )
+        return all(
+            canonical_bytes(getattr(row, name)) == canonical_bytes(expected[name])
+            for name in json_fields
+        )
+
+    @classmethod
+    def _require_same_normalization(cls, row: EvidenceNormalizationRow, **expected: Any) -> None:
+        if not cls._same_normalization(row, **expected):
+            raise EvidenceNormalizationConflictError(
+                "The deterministic normalization identity already exists with different content."
+            )
+
+    def create_normalization(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        normalization_id: str,
+        value_path: str,
+        value_type: str,
+        normalizer_id: str,
+        normalizer_version: str,
+        raw_value_json: Any,
+        normalized_value_json: dict[str, Any],
+        input_sha256: str,
+        output_sha256: str,
+        source_locator_json: dict[str, Any],
+        provenance_json: dict[str, Any],
+    ) -> tuple[EvidenceNormalizationRow, bool]:
+        """Insert one immutable normalization; exact identity replay returns the original row."""
+        expected = {
+            "normalization_id": normalization_id,
+            "value_path": value_path,
+            "value_type": value_type,
+            "normalizer_id": normalizer_id,
+            "normalizer_version": normalizer_version,
+            "raw_value_json": raw_value_json,
+            "normalized_value_json": normalized_value_json,
+            "input_sha256": input_sha256,
+            "output_sha256": output_sha256,
+            "source_locator_json": source_locator_json,
+            "provenance_json": provenance_json,
+        }
+        try:
+            with self._session_factory() as session, session.begin():
+                evidence = session.execute(
+                    select(EvidenceRecordRow.evidence_id).where(
+                        EvidenceRecordRow.tenant_id == tenant_id,
+                        EvidenceRecordRow.case_id == case_id,
+                        EvidenceRecordRow.evidence_id == evidence_id,
+                    )
+                ).scalar_one_or_none()
+                if evidence is None:
+                    raise EvidenceNotFoundError(evidence_id)
+
+                existing = session.execute(
+                    select(EvidenceNormalizationRow).where(
+                        EvidenceNormalizationRow.normalization_id == normalization_id,
+                        EvidenceNormalizationRow.tenant_id == tenant_id,
+                        EvidenceNormalizationRow.case_id == case_id,
+                        EvidenceNormalizationRow.evidence_id == evidence_id,
+                    ).with_for_update()
+                ).scalar_one_or_none()
+                if existing is not None:
+                    self._require_same_normalization(existing, **expected)
+                    return existing, True
+
+                row = EvidenceNormalizationRow(
+                    normalization_id=normalization_id,
+                    tenant_id=tenant_id,
+                    case_id=case_id,
+                    evidence_id=evidence_id,
+                    value_path=value_path,
+                    value_type=value_type,
+                    normalizer_id=normalizer_id,
+                    normalizer_version=normalizer_version,
+                    raw_value_json=raw_value_json,
+                    normalized_value_json=normalized_value_json,
+                    input_sha256=input_sha256,
+                    output_sha256=output_sha256,
+                    source_locator_json=source_locator_json,
+                    provenance_json=provenance_json,
+                    created_at=datetime.now(timezone.utc),
+                )
+                session.add(row)
+                session.flush()
+                return row, False
+        except IntegrityError:
+            # Concurrent exact submissions can race on the deterministic primary key.
+            with self._session_factory() as session:
+                existing = session.execute(
+                    select(EvidenceNormalizationRow).where(
+                        EvidenceNormalizationRow.normalization_id == normalization_id,
+                        EvidenceNormalizationRow.tenant_id == tenant_id,
+                        EvidenceNormalizationRow.case_id == case_id,
+                        EvidenceNormalizationRow.evidence_id == evidence_id,
+                    )
+                ).scalar_one_or_none()
+                if existing is None:
+                    raise
+                self._require_same_normalization(existing, **expected)
+                return existing, True
+
+    def list_normalizations_for_evidence(
+        self,
+        *,
+        tenant_id: str,
+        case_id: str,
+        evidence_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        value_path: str | None = None,
+        value_type: str | None = None,
+    ) -> tuple[list[EvidenceNormalizationRow], int]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 250:
+            raise ValueError("limit must be between 1 and 250")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+
+        with self._session_factory() as session:
+            evidence = session.execute(
+                select(EvidenceRecordRow.evidence_id).where(
+                    EvidenceRecordRow.tenant_id == tenant_id,
+                    EvidenceRecordRow.case_id == case_id,
+                    EvidenceRecordRow.evidence_id == evidence_id,
+                )
+            ).scalar_one_or_none()
+            if evidence is None:
+                raise EvidenceNotFoundError(evidence_id)
+
+            filters = [
+                EvidenceNormalizationRow.tenant_id == tenant_id,
+                EvidenceNormalizationRow.case_id == case_id,
+                EvidenceNormalizationRow.evidence_id == evidence_id,
+            ]
+            if value_path is not None:
+                filters.append(EvidenceNormalizationRow.value_path == value_path)
+            if value_type is not None:
+                filters.append(EvidenceNormalizationRow.value_type == value_type)
+
+            total = session.execute(
+                select(func.count()).select_from(EvidenceNormalizationRow).where(*filters)
+            ).scalar_one()
+            rows = list(
+                session.execute(
+                    select(EvidenceNormalizationRow)
+                    .where(*filters)
+                    .order_by(
+                        EvidenceNormalizationRow.created_at,
+                        EvidenceNormalizationRow.normalization_id,
+                    )
+                    .limit(limit)
+                    .offset(offset)
+                ).scalars().all()
+            )
+            return rows, total
 
     def decide_for_case(
         self,
