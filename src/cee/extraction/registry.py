@@ -82,6 +82,7 @@ class SegmentCollector:
         "html_link": "html_css_selector",
         "json_value": "json_path",
         "json_container": "json_path",
+        "json_object": "json_path",
         "text_line": "text_line",
         "ocr_text": "image_frame",
     }
